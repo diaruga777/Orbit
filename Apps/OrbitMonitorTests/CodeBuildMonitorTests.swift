@@ -33,11 +33,13 @@ import OrbitCore
         monitor.observe(job)
         let task = scheduler.launch()
         let initialFraction = task.progress.fractionCompleted
+        XCTAssertEqual(monitor.fraction, initialFraction, accuracy: 0.000001)
         job.progress?.completedTasks = 3
         job.progress?.activeTasks = 1
         monitor.accept(job)
         let compiling = task.progress.completedUnitCount
         XCTAssertGreaterThan(task.progress.fractionCompleted, initialFraction)
+        XCTAssertEqual(monitor.fraction, task.progress.fractionCompleted, accuracy: 0.000001)
         monitor.accept(job)
         XCTAssertEqual(task.progress.completedUnitCount, compiling)
         job.builtAt = Date()
@@ -45,12 +47,14 @@ import OrbitCore
         monitor.accept(job)
         XCTAssertGreaterThan(task.progress.completedUnitCount, compiling)
         XCTAssertLessThan(task.progress.fractionCompleted, 1)
+        XCTAssertEqual(monitor.fraction, task.progress.fractionCompleted, accuracy: 0.000001)
         job.state = .succeeded
         job.includesLocalChanges = true
         monitor.accept(job)
         XCTAssertEqual(task.title, "Build completed")
         XCTAssertEqual(task.subtitle, "Includes uncommitted changes.")
         XCTAssertEqual(task.progress.fractionCompleted, 1)
+        XCTAssertEqual(monitor.fraction, 1)
         XCTAssertEqual(scheduler.cancellations, 0)
     }
 

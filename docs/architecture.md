@@ -469,8 +469,12 @@ sets the activity’s result. Otherwise the final title reports **App built** wh
 the Mac has recorded a build date, or **Check build in Orbit**. A peer change
 ends monitoring immediately. Only a confirmed failure or cancellation completes
 the system task unsuccessfully. The scheduler cancels pending requests only.
-The progress sheet uses a bounded, centered two-line navigation heading with the
-action above the app name. The launch handler attaches the task and its
+The progress sheet uses a centered two-line navigation heading with the action
+above the app name. The app icon and progress bar stay in place as the operation
+changes. The operation has a fixed multiline area and fits longer Xcode messages
+by scaling down. A keep-open notice switches after the first confirmed status
+poll. Orbit self-updates require an acknowledged handoff before the notice
+allows switching apps. The launch handler attaches the task and its
 expiration handler synchronously on the scheduler's main queue. Private
 `build_activity` diagnostics distinguish submitted, started, expired and finished
 monitoring from Mac build transitions. Handoff clears the expiration handler and finishes
@@ -481,18 +485,16 @@ Retained artifacts remain available for phone refresh, retries and reconciliatio
 
 Build work comes from bounded, incremental `xcodebuild -resultStreamPath` events:
 command sections open/close to update running/completed counts and the operation.
-The stream does not supply a reliable total task count. Orbit therefore shows
-live work counts with an indeterminate indicator during builds; it does not divide
-by a previous build's workload or advance progress based on elapsed time. Apps,
-Project and the console summary share this behavior. The continued-processing
-activity reports measurable progress to iOS by counting acceptance, discovered
-Xcode commands, the built artifact and a final unit reserved for the Mac result.
-Its denominator grows as Xcode discovers work. Compilation counts carry forward
-into installation, even when install snapshots omit them. Legacy
-companions without events show the last stage and wait for updates. Internal
-stage markers advance only at confirmed boundaries. Only confirmed job success
-shows 100% in Orbit’s build screen; ending a monitoring session does not change
-that job or confirm installation.
+The continued-processing activity and progress sheet use the same count of
+observed work. They count acceptance, discovered Xcode commands, the built
+artifact and a final unit reserved for the Mac result. The denominator grows as
+Xcode discovers work. Compilation counts carry forward into installation, even
+when an install snapshot omits them. The sheet reveals the app artwork from the
+bottom up and completes the reveal when the build is recorded. Installation
+sweeps a circle clockwise as the Mac reports installation, verification and the
+final result. These are stage boundaries. Only confirmed job success fills the
+bar. Apps tiles and the Project summary use an activity indicator and live
+work counts while running.
 
 Orbit's detached checkout resolves its bundle prefix, exact phone bundle ID and
 team from the original ignored `Config/Local.xcconfig`, overriding stale catalog

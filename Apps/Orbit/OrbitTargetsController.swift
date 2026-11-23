@@ -156,6 +156,10 @@ import OrbitTransport
         }
         updateExpandedTarget()
     }
+    private func targetIconData(_ row: [String: Any]) -> Data? {
+        (row["iconPNG"] as? String).flatMap { Data(base64Encoded: $0) }
+    }
+
     private func build(_ row: [String: Any]) {
         guard !checkingNetwork, let monitor, let id = row["id"] as? String else { return }
         let origin = peerID()
@@ -181,7 +185,8 @@ import OrbitTransport
                       let index = apps.firstIndex(where: { $0["id"] as? String == id }) else { return }
                 apps[index]["jobID"] = job.id
                 jobs[job.id] = job; monitor.accept(job)
-                monitor.show(job, from: self.expandedTarget ?? self)
+                monitor.show(job, from: self.expandedTarget ?? self,
+                             iconPNG: self.targetIconData(apps[index]))
             } catch {
                 if origin == peerID() {
                     if error is OrbitInstallNetwork.WiFiRequired {
@@ -343,7 +348,7 @@ import OrbitTransport
         }
         let built = (row["lastSuccess"] as? Double).flatMap { $0.isFinite && $0 >= Date.distantPast.timeIntervalSinceReferenceDate && $0 <= Date.distantFuture.timeIntervalSinceReferenceDate ? Date(timeIntervalSinceReferenceDate: $0) : nil }
         cell.setLastBuilt(built, id: id)
-        cell.icon.image = (row["iconPNG"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) } ?? UIImage(systemName: "app.dashed")
+        cell.icon.image = targetIconData(row).flatMap { UIImage(data: $0) } ?? UIImage(systemName: "app.dashed")
         cell.progress.isHidden = !busy; cell.progress.update(job)
         cell.progress.accessibilityIdentifier = "OrbitTargetProgress:" + id
     }
@@ -410,7 +415,7 @@ import OrbitTransport
                 guard let jobID = (row["jobID"] ?? row["lastJobID"]) as? String else { return }
                 Task { do {
                     let job = try await self.fetchJob(jobID)
-                    if let monitor = self.monitor { monitor.show(job, from: detail, console: true) } else { self.show(job.log) }
+                    if let monitor = self.monitor { monitor.show(job, from: detail, console: true, iconPNG: self.targetIconData(row)) } else { self.show(job.log) }
                 } catch { self.show(error.localizedDescription) } }
             case .cancel:
                 guard let jobID = row["jobID"] as? String else { return }

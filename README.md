@@ -152,7 +152,9 @@ to check Apps before retrying, since the Mac may already be building.
 The Live Activity shows **Build completed** once your Mac confirms success. If
 iOS ends monitoring, Orbit briefly checks the job for a final result. If only
 compilation is confirmed, it shows **App built**. Otherwise, open Orbit to check the latest status. The progress sheet centers the app
-name and shows the build action separately above it.
+name and uses the same bar as the Live Activity. The app icon fills from bottom
+to top as it builds, then shows circular progress during installation. A notice
+tells you when you can switch apps.
 
 ## 1. Prepare your Mac and Apple account
 
@@ -372,7 +374,7 @@ generate files inside that checkout from pinned inputs. Set up the original
 project separately before adding it. If setup or package resolution fails,
 open the build console for the script output or missing package path.
 
-In iOS **Apps**, **Build and Install** opens live progress with the current operation, live completed/running task counts and a console. Xcode does not provide a reliable total task count, so running builds show an activity indicator instead of an estimated percentage. Close it to keep watching progress in the app tile or Project tab. The system build Live Activity continues monitoring while iOS permits background processing; reconnect status appears if the Mac goes away. The activity starts after the Mac accepts a job. If iOS stops monitoring, check progress in Orbit; reopening does not create a second activity for that job. Self-updates finish that activity before replacing Orbit, and installation is complete only after the Mac verifies it. If the update cannot start installing, the progress screen shows the recovery message.
+In iOS **Apps**, **Build and Install** opens live progress with the current operation, live completed/running task counts and a console. The sheet’s bar follows the Live Activity’s count of reported work. Xcode discovers additional tasks during a build, so the bar can move back when more work appears. Close the sheet to keep watching status in the app tile or Project tab. The system build Live Activity continues monitoring while iOS permits background processing; reconnect status appears if the Mac goes away. The activity starts after the Mac accepts a job. If iOS stops monitoring, check progress in Orbit; reopening does not create a second activity for that job. Self-updates finish that activity before replacing Orbit, and installation is complete only after the Mac verifies it. If the update cannot start installing, the progress screen shows the recovery message.
 
 On iOS, Play defaults to **Build & Install**. Enable **Launch After Install** in a
 scheme's row menu to open the app too. Each scheme keeps its own preference,

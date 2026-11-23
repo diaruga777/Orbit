@@ -209,6 +209,64 @@ final class CodeEditorUITests: XCTestCase {
         XCTAssertEqual(app.buttons["OrbitTargetIssue:fixture"].label, "Uncommitted changes included for Fixture App")
         attach("Apps confirmed completion", app)
     }
+    func testBuildArtworkAndNoticeKeepTheirLayoutThroughInstallation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--target-build-preview", "--target-build-stages",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let grid = app.collectionViews["OrbitTargets"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        let play = app.buttons["OrbitTargetPlay:fixture"]
+        for _ in 0..<8 {
+            if play.exists && play.isHittable { break }
+            grid.swipeUp()
+        }
+        XCTAssertTrue(play.isHittable)
+        play.tap()
+
+        let progress = app.descendants(matching: .any)["CodeBuildProgress"]
+        let icon = app.images["CodeBuildArtwork"]
+        let stage = app.staticTexts["CodeBuildStage"]
+        let notice = app.staticTexts["CodeBuildSwitchNotice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 4))
+        XCTAssertEqual(notice.label, "Do not leave Orbit yet!")
+        XCTAssertEqual(icon.value as? String, "Building")
+        let artworkFrame = icon.frame
+        let barFrame = progress.frame
+        let stageFrame = stage.frame
+        let noticeFrame = notice.frame
+        XCTAssertLessThan(artworkFrame.maxY, barFrame.minY)
+        XCTAssertLessThan(barFrame.maxY, stageFrame.minY)
+        attach("Building with the keep-open notice", app)
+
+        let switchMessage = "You can switch to another app while Orbit is working"
+        XCTAssertTrue(app.staticTexts[switchMessage].waitForExistence(timeout: 5))
+        let longStage = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "validating the generated source list")).firstMatch
+        XCTAssertTrue(longStage.waitForExistence(timeout: 5))
+        XCTAssertEqual(icon.frame, artworkFrame)
+        XCTAssertEqual(progress.frame, barFrame)
+        XCTAssertEqual(stage.frame, stageFrame)
+        XCTAssertEqual(notice.frame, noticeFrame)
+        attach("Long build operation with the switch-apps notice", app)
+
+        XCTAssertTrue(app.staticTexts["Build complete · Waiting for your phone…"].waitForExistence(timeout: 9))
+        XCTAssertEqual(icon.value as? String, "Build complete")
+        XCTAssertTrue(app.staticTexts["Installing on your phone…"].waitForExistence(timeout: 9))
+        XCTAssertEqual(icon.value as? String, "Installing")
+        XCTAssertEqual(icon.frame, artworkFrame)
+        XCTAssertEqual(progress.frame, barFrame)
+        XCTAssertEqual(stage.frame, stageFrame)
+        XCTAssertEqual(notice.frame, noticeFrame)
+        attach("Installing with circular icon progress", app)
+
+        XCTAssertTrue(app.staticTexts["Build Completed"].waitForExistence(timeout: 14))
+        XCTAssertEqual(progress.value as? String, "100%")
+        XCTAssertEqual(icon.value as? String, "Complete")
+        XCTAssertFalse(notice.exists)
+    }
+
     func testAppsBuildFailureIsVisibleAfterDismissingProgress() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -218,8 +276,10 @@ final class CodeEditorUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 15)); row.tap()
         app.buttons["OrbitTargetPlay:fixture"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["CodeBuildProgress"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["CodeBuildStatus"].waitForExistence(timeout: 3))
-        expectation(for: NSPredicate { _, _ in app.staticTexts["CodeBuildStatus"].label.contains("Reconnecting") }, evaluatedWith: nil)
+        expectation(for: NSPredicate { _, _ in
+            let status = app.staticTexts["CodeBuildStatus"]
+            return status.exists && status.label.contains("Reconnecting")
+        }, evaluatedWith: nil)
         waitForExpectations(timeout: 7)
         app.buttons["Done"].tap()
         app.buttons["Close app details"].tap()
@@ -743,8 +803,7 @@ final class CodeEditorUITests: XCTestCase {
         XCTAssertTrue(app.cells.staticTexts["feature/preview"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
         app.buttons["CodeRun:Sample"].tap()
-        XCTAssertTrue(app.staticTexts["CodeBuildStatus"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["CodeBuildStatus"].label.contains("You can leave Orbit"))
+        XCTAssertTrue(app.staticTexts["You can switch to another app while Orbit is working"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.textViews["CodeBuildConsole"].exists)
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 7)
@@ -843,9 +902,7 @@ final class CodeEditorUITests: XCTestCase {
         let run = app.buttons["CodeRun:Sample"]
         XCTAssertTrue(run.waitForExistence(timeout: 15)); run.tap()
         XCTAssertTrue(app.staticTexts["Build Complete — Updating Orbit"].waitForExistence(timeout: 15))
-        let detail = app.staticTexts["CodeBuildStatus"]
-        expectation(for: NSPredicate(format: "label CONTAINS %@", "Installing the update. Orbit may close."), evaluatedWith: detail)
-        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.staticTexts["You can switch to another app while Orbit is working"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Build Completed"].exists, "Installation has not completed yet")
         attach("Self-update handed off", app)
         app.terminate()

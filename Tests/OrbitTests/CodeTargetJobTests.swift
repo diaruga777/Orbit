@@ -8,6 +8,7 @@ final class CodeTargetJobTests: XCTestCase {
         var compilation = CodeJob(id: "compile", title: "Build")
         compilation.progress = CodeJobProgress(stage: "Compile Feature.swift", start: 0.4, end: 0.4, estimatedSeconds: 1, reportedFraction: 0.4)
         compilation.progress?.completedTasks = 42
+        compilation.appIcon = CodeBuildIcon(png: Data([1, 2, 3]))
         retained.state = .building
         let progress = retained.monitoring(compilation: compilation)
         XCTAssertEqual(progress.progressStage, "Compile Feature.swift")
@@ -18,6 +19,8 @@ final class CodeTargetJobTests: XCTestCase {
             retained.state = state
             let job = retained.monitoring(compilation: compilation)
             XCTAssertEqual(job.state, .running)
+            XCTAssertEqual(job.appIcon, compilation.appIcon)
+            XCTAssertEqual(job.progressDetail, "42 build tasks completed")
             XCTAssertLessThan(job.progressFraction(), 1)
         }
         retained.installHandoff = CodeInstallHandoff()

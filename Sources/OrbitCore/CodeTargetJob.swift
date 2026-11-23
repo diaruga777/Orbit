@@ -32,6 +32,7 @@ extension CodeOvernightJob {
     public func monitoring(compilation: CodeJob? = nil, log: String = "") -> CodeJob {
         var job = CodeJob(id: id, title: "Build & Install · " + target.project.scheme)
         job.installHandoff = installHandoff
+        job.appIcon = compilation?.appIcon
         job.startedAt = acceptedAt; job.builtAt = builtAt; job.log = log
         job.failureMessage = error?.recovery
         if let commit = artifact?.commit ?? compilation?.commitHash, !commit.isEmpty {
@@ -52,6 +53,9 @@ extension CodeOvernightJob {
         case .installing: job.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.80, end: 0.93, estimatedSeconds: 40)
         case .unknownCompletion: job.progress = CodeJobProgress(stage: "Checking installation on your phone…", start: 0.93, end: 0.93, estimatedSeconds: 1)
         default: job.progress = compilation?.progress
+        }
+        if let completed = compilation?.progress?.completedTasks, job.progress?.completedTasks == nil {
+            job.progress?.completedTasks = completed
         }
         if job.state != .running { job.progress?.stoppedAt = Date() }
         return job

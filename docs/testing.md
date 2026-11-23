@@ -1201,8 +1201,8 @@ or marketplace acceptance was performed.
 
 ## Remote build result and monitoring expiration
 
-The Simulator monitor suite checks the system progress fraction through compilation,
-repeated snapshots and installation. It exercises success, failure and cancellation
+The Simulator monitor suite compares the sheet and system activity progress
+fractions through compilation, repeated snapshots and installation. It exercises success, failure and cancellation
 during the final status check at expiration. A stalled reply must release the
 activity within the deadline. If installation is still pending after compilation,
 the activity says **App built** and foreground polling can later confirm the result
@@ -1211,8 +1211,11 @@ Other cases check explicit completed/failed activity titles, failure taking
 precedence over a retained handoff, and ending monitoring on a peer change.
 `testAppsBuildShowsLiveProgressConsoleAndCompletion` also checks a centered app
 heading, separate action label and no overlap with Done in the actual sheet.
-These checks use synthetic jobs and Simulator; actual system activity delivery
-and physical installation remain separate acceptance checks.
+`testBuildArtworkAndNoticeKeepTheirLayoutThroughInstallation` checks that a
+long Xcode operation and a switch-apps notice leave the icon, bar and operation
+in place at an accessibility text size. It checks the artwork as it builds,
+installs and completes. These checks use synthetic jobs in Simulator. System
+Live Activity delivery and physical installation have separate acceptance checks.
 
 Remote-result verification (2026-11-04): bootstrap generated native dependencies
 from committed detached source. All 247 Swift checks completed without failures

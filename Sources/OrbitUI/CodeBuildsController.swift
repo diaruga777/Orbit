@@ -376,7 +376,8 @@ import OrbitCore
                     guard peer == environment.peerID() else { return }; jobs[id] = job
                 }
                 guard peer == environment.peerID(), let job = jobs[id], presentedViewController == nil else { return }
-                let log = CodeLogController(job: job, showConsole: showConsole, monitor: environment.builds)
+                let iconPNG = apps.first { $0.jobID == id }?.iconPNG
+                let log = CodeLogController(job: job, showConsole: showConsole, monitor: environment.builds, iconPNG: iconPNG)
                 present(UINavigationController(rootViewController: log), animated: true)
             } catch { if peer == environment.peerID() { showError(error) } }
         }

@@ -81,6 +81,7 @@ extension CodeJobs {
             } catch {
                 throw CodeFailure("The app built, but installation failed. Unlock your phone, check its connection to Xcode, then try again. See the Mac job log for details.")
             }
+            stage(job.id, "Checking installation on your phone…", from: 0.93, to: 0.93, seconds: 1)
             let installer = CodeNativeInstaller(logs: root)
             guard let version = plist["CFBundleShortVersionString"] as? String, let build = plist["CFBundleVersion"] as? String,
                   try await installer.confirm(bundleID: bundle, version: version, build: build, deviceID: options.deviceID, process: process) else {

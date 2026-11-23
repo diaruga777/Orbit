@@ -128,9 +128,10 @@ import OrbitTransport
         private var scheduled = false
         private var intervalHours = 144
         private var icon: String?
+        private let staged = ProcessInfo.processInfo.arguments.contains("--target-build-stages")
         func target() -> [String: Any] {
             var row: [String: Any] = ["id": "fixture", "name": "Fixture App", "enabled": scheduled, "intervalHours": intervalHours]
-            row["iconPNG"] = icon
+            row["iconPNG"] = icon ?? (staged ? Self.artwork.base64EncodedString() : nil)
             return row
         }
         func refreshIcon() -> [String: Any] {
@@ -163,8 +164,13 @@ import OrbitTransport
         func failList() -> Bool { if listFailed { return false }; listFailed = true; return true }
         private var start = Date()
         func begin() { buildRequests += 1; started = true; start = Date() }
-        func loadStatus() throws -> CodeJob {
+        private static var artwork: Data {
+            UIImage(systemName: "app.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 80))?
+                .withTintColor(.systemBlue, renderingMode: .alwaysOriginal).pngData() ?? Data()
+        }
+        func loadStatus() async throws -> CodeJob {
             let elapsed = Date().timeIntervalSince(start)
+            if staged, elapsed < 3 { try await Task.sleep(for: .seconds(3)) }
             if ProcessInfo.processInfo.arguments.contains("--target-build-disconnect"), elapsed > 3, elapsed < 7 {
                 throw CodeFailure("Fixture Mac unavailable")
             }
@@ -180,11 +186,24 @@ import OrbitTransport
             }
             let elapsed = max(0, Date().timeIntervalSince(start))
             let fraction = min(0.79, 0.25 + elapsed * 0.025)
-            job.progress = CodeJobProgress(stage: "Compile Feature.swift", start: fraction, end: fraction, estimatedSeconds: 1, reportedFraction: fraction)
+            var operation = "Compile Feature.swift"
+            if staged {
+                if elapsed > 10 {
+                    job.builtAt = start.addingTimeInterval(10)
+                    operation = "Build complete · Waiting for your phone…"
+                }
+                if elapsed > 15 { operation = "Installing on your phone…" }
+                if elapsed > 19 { operation = "Checking installation on your phone…" }
+                if elapsed > 4, elapsed <= 10 {
+                    operation = "Compile the generated Swift sources in the application extension for the current architecture. " +
+                        "Resolving package assets, preparing symbols and validating the generated source list before linking the application bundle."
+                }
+            }
+            job.progress = CodeJobProgress(stage: operation, start: fraction, end: fraction, estimatedSeconds: 1, reportedFraction: fraction)
             job.progress?.completedTasks = Int(elapsed * 5); job.progress?.activeTasks = 2
             job.log = "Compile Feature.swift\nFixture build output\n"
             if stopped { job.state = .cancelled }
-            else if elapsed > 18 {
+            else if elapsed > (staged ? 23 : 18) {
                 if ProcessInfo.processInfo.arguments.contains("--target-build-failure") {
                     job.state = .failed; job.failureMessage = "Fixture compilation failed. Open the console for details."
                 } else { job.state = .succeeded }
