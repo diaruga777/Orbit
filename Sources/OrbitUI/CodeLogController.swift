@@ -190,7 +190,7 @@ import OrbitCore
         if progress.progress != Float(fraction) { progress.setProgress(Float(fraction), animated: animated) }
         progress.accessibilityValue = value.progressSummary
         progress.alpha = value.state == .failed || value.state == .cancelled ? 0.35 : 1
-        icon.setArtwork(value.appIcon?.png)
+        if let png = value.appIcon?.png { icon.setArtwork(png) }
         icon.update(job: value, fraction: fraction, animated: animated)
         work.show(value.state == .running || value.state == .succeeded ? value.progressSummary : nil)
         notice.update(canSwitch: monitor?.canSwitchApps(for: value) ?? true, visible: value.state == .running, animated: animated)

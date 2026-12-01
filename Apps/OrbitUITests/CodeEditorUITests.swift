@@ -261,10 +261,38 @@ final class CodeEditorUITests: XCTestCase {
         XCTAssertEqual(notice.frame, noticeFrame)
         attach("Installing with circular icon progress", app)
 
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.activate()
         XCTAssertTrue(app.staticTexts["Build Completed"].waitForExistence(timeout: 14))
         XCTAssertEqual(progress.value as? String, "100%")
         XCTAssertEqual(icon.value as? String, "Complete")
         XCTAssertFalse(notice.exists)
+    }
+
+    func testAppsGridShowsTheSameBuildAndInstallIconProgress() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--target-build-preview", "--target-build-stages"]
+        app.launch()
+        let row = app.cells["OrbitTarget:fixture"]
+        let icon = row.images["OrbitTargetIcon"]
+        XCTAssertTrue(icon.waitForExistence(timeout: 10))
+        let frame = icon.frame
+        row.buttons["OrbitTargetPlay:fixture"].tap()
+        XCTAssertTrue(app.images["CodeBuildArtwork"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(icon.waitForExistence(timeout: 5))
+        XCTAssertEqual(icon.value as? String, "Building")
+        XCTAssertEqual(icon.frame, frame)
+        attach("Apps grid during compilation", app)
+
+        for (phase, timeout) in [("Installing", 20.0), ("Complete", 12.0)] {
+            let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", phase), object: icon)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: timeout), .completed)
+            XCTAssertEqual(icon.frame, frame)
+            attach("Apps grid · " + phase, app)
+        }
     }
 
     func testAppsBuildFailureIsVisibleAfterDismissingProgress() {

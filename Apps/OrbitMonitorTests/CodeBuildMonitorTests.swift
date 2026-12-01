@@ -14,247 +14,204 @@ import OrbitCore
         defaults.removePersistentDomain(forName: suite)
         super.tearDown()
     }
-    private func monitor(_ scheduler: Scheduler, peer: @escaping () -> String = { "mac" }) -> CodeBuildMonitor {
+    private func monitor(_ activity: BuildActivity, peer: @escaping () -> String = { "mac" },
+                         isActive: @escaping () -> Bool = { true },
+                         status: ((String) async throws -> CodeJob)? = nil) -> CodeBuildMonitor {
         CodeBuildMonitor(client: CodeClient { _ in throw CodeFailure("No transport in this test") },
-            defaults: defaults, peerID: peer, background: scheduler, isActive: { true }, pollAutomatically: false)
-    }
-    private func expire(_ task: BackgroundTask) async throws {
-        let completed = expectation(description: "Expiration finishes the monitoring task")
-        task.onComplete = { completed.fulfill() }
-        try XCTUnwrap(task.expirationHandler)()
-        await fulfillment(of: [completed], timeout: 3)
+            defaults: defaults, peerID: peer, status: status, activity: activity, isActive: isActive, pollAutomatically: false)
     }
 
     func testActivityCountsObservedWorkThroughCompilationAndInstallation() {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
+        let activity = BuildActivity(), monitor = monitor(activity)
         var job = CodeJob(id: "reader", title: "Build & Install · Reader")
         job.progress = CodeJobProgress(stage: "Compiling", start: 0.1, end: 0.7, estimatedSeconds: 100)
         job.progress?.activeTasks = 4
         monitor.observe(job)
-        let task = scheduler.launch()
-        let initialFraction = task.progress.fractionCompleted
-        XCTAssertEqual(monitor.fraction, initialFraction, accuracy: 0.000001)
+        let initialFraction = monitor.fraction
+        XCTAssertEqual(activity.state?.progress, initialFraction)
         job.progress?.completedTasks = 3
         job.progress?.activeTasks = 1
         monitor.accept(job)
-        let compiling = task.progress.completedUnitCount
-        XCTAssertGreaterThan(task.progress.fractionCompleted, initialFraction)
-        XCTAssertEqual(monitor.fraction, task.progress.fractionCompleted, accuracy: 0.000001)
+        let compiling = monitor.fraction
+        XCTAssertGreaterThan(compiling, initialFraction)
+        XCTAssertEqual(activity.state?.progress, compiling)
         monitor.accept(job)
-        XCTAssertEqual(task.progress.completedUnitCount, compiling)
+        XCTAssertEqual(activity.state?.progress, compiling)
+
         job.builtAt = Date()
-        job.progress = CodeJobProgress(stage: "Installing", start: 0.8, end: 0.93, estimatedSeconds: 40)
+        job.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.8, end: 0.93, estimatedSeconds: 40)
         monitor.accept(job)
-        XCTAssertGreaterThan(task.progress.completedUnitCount, compiling)
-        XCTAssertLessThan(task.progress.fractionCompleted, 1)
-        XCTAssertEqual(monitor.fraction, task.progress.fractionCompleted, accuracy: 0.000001)
+        XCTAssertEqual(activity.state?.phase, .running)
+        XCTAssertEqual(activity.state?.stage, "Installing on your phone…")
+        XCTAssertGreaterThan(monitor.fraction, compiling)
+        XCTAssertLessThan(monitor.fraction, 1)
+        XCTAssertEqual(activity.state?.progress, monitor.fraction)
+
         job.state = .succeeded
         job.includesLocalChanges = true
         monitor.accept(job)
-        XCTAssertEqual(task.title, "Build completed")
-        XCTAssertEqual(task.subtitle, "Includes uncommitted changes.")
-        XCTAssertEqual(task.progress.fractionCompleted, 1)
-        XCTAssertEqual(monitor.fraction, 1)
-        XCTAssertEqual(scheduler.cancellations, 0)
+        XCTAssertEqual(activity.state?.phase, .succeeded)
+        XCTAssertEqual(activity.state?.stage, "Installed on your phone\nIncludes uncommitted changes.")
+        XCTAssertEqual(activity.state?.progress, 1)
+        XCTAssertEqual(activity.starts, ["reader"])
     }
 
-    func testExpirationReconcilesTheMacResultWhileBackgrounded() async throws {
+    func testBackgroundMonitoringExpirationKeepsUnconfirmedInstallRunning() async {
+        let activity = BuildActivity()
+        var active = true
+        var install = CodeJob(id: "reader", title: "Build & Install · Reader")
+        install.builtAt = Date()
+        install.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.8, end: 0.93, estimatedSeconds: 40)
+        let finished = expectation(description: "Foreground poll delivers confirmed install")
+        let monitor = monitor(activity, isActive: { active }, status: { _ in install })
+        monitor.observe(install)
+        monitor.leavingForeground()
+        active = false
+        monitor.monitoringExpired()
+        XCTAssertEqual(activity.state?.phase, .running)
+        XCTAssertEqual(activity.state?.stage, "Installing on your phone…")
+        XCTAssertEqual(monitor.job?.state, .running)
+
+        install.state = .succeeded
+        activity.onReport = { if $0.phase == .succeeded { finished.fulfill() } }
+        active = true
+        monitor.activated()
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(activity.starts, ["reader"])
+        XCTAssertEqual(activity.state?.stage, "Installed on your phone")
+    }
+
+    func testConfirmedResultCanFinishWhileBackgrounded() async {
         for state in [CodeJob.State.succeeded, .failed, .cancelled] {
-            let scheduler = Scheduler()
-            var foreground = true
-            let monitor = CodeBuildMonitor(client: CodeClient { _ in throw CodeFailure("Unexpected request") },
-                defaults: defaults, peerID: { "mac" }, status: { id in
-                    CodeJob(id: id, title: "Build", state: state)
-                }, background: scheduler, isActive: { foreground }, pollAutomatically: false)
-            monitor.observe(CodeJob(id: state.rawValue, title: "Build"))
-            let task = scheduler.launch()
-            foreground = false
-            try await expire(task)
-            XCTAssertEqual(task.completions, [state == .succeeded])
-            XCTAssertEqual(task.title, state == .succeeded ? "Build completed" : state == .failed ? "Build failed" : "Build cancelled")
-            XCTAssertEqual(monitor.job?.state, state)
+            let activity = BuildActivity()
+            var active = true
+            let polled = expectation(description: "Polling began")
+            let finished = expectation(description: "The Mac confirmed the result")
+            var reply: CheckedContinuation<CodeJob, Never>?
+            let monitor = monitor(activity, isActive: { active }, status: { _ in
+                await withCheckedContinuation { reply = $0; polled.fulfill() }
+            })
+            let job = CodeJob(id: state.rawValue, title: "Build")
+            monitor.observe(job)
+            monitor.activated()
+            await fulfillment(of: [polled], timeout: 3)
+            monitor.leavingForeground()
+            active = false
+            activity.onReport = { if $0.phase != .running { finished.fulfill() } }
+            reply?.resume(returning: CodeJob(id: job.id, title: job.title, state: state))
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(activity.state?.phase.rawValue, state.rawValue)
         }
     }
 
-    func testUnresponsiveStatusReadCannotHoldExpiredTaskOpen() async throws {
-        var reply: CheckedContinuation<CodeJob, Never>?
-        let scheduler = Scheduler()
-        let monitor = CodeBuildMonitor(client: CodeClient { _ in throw CodeFailure("Unexpected request") },
-            defaults: defaults, peerID: { "mac" }, status: { _ in await withCheckedContinuation { reply = $0 } },
-            background: scheduler, isActive: { true }, pollAutomatically: false)
-        let job = CodeJob(id: "slow", title: "Build")
-        monitor.observe(job)
-        let task = scheduler.launch()
-        try await expire(task)
-        XCTAssertEqual(task.title, "Check build in Orbit")
+    func testReconnectUpdatesActivityWithoutFailingTheJob() async {
+        let activity = BuildActivity()
+        let paused = expectation(description: "Connection status is reported")
+        activity.onReport = { if $0.stage.contains("Progress paused") { paused.fulfill() } }
+        let monitor = monitor(activity, status: { _ in throw CodeFailure("Fixture unreachable") })
+        monitor.observe(CodeJob(id: "running", title: "Build"))
+        monitor.activated()
+        await fulfillment(of: [paused], timeout: 3)
+        XCTAssertEqual(activity.state?.phase, .running)
         XCTAssertEqual(monitor.job?.state, .running)
-        let successor = CodeJob(id: job.id, title: job.title, state: .succeeded)
-        try XCTUnwrap(reply).resume(returning: successor)
-        await Task.yield()
-        XCTAssertEqual(task.completions, [true])
     }
 
     func testStartupCreatesNoActivityUntilTheMacAcceptsAJob() throws {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
+        let activity = BuildActivity(), monitor = monitor(activity)
         try monitor.begin(title: "Build Orbit")
-        XCTAssertEqual(scheduler.submissions, 0)
-        monitor.activated() // Foreground notifications during a slow start.
-        XCTAssertEqual(scheduler.submissions, 0)
+        XCTAssertTrue(activity.starts.isEmpty)
+        monitor.activated()
+        XCTAssertTrue(activity.starts.isEmpty)
         monitor.accept(CodeJob(id: "accepted", title: "Build Orbit"))
         monitor.endStarting(peer: "mac")
         monitor.observe(CodeJob(id: "accepted", title: "Build Orbit"))
         monitor.activated()
-        XCTAssertEqual(scheduler.submissions, 1)
-        XCTAssertTrue(monitor.needsConnection)
+        XCTAssertEqual(activity.starts, ["accepted"])
     }
+
     func testInterruptedStartupCanReattachWithoutAFailedStartupActivity() throws {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
+        let activity = BuildActivity(), monitor = monitor(activity)
         try monitor.begin(title: "Build Orbit")
         monitor.endStarting(peer: "mac")
-        XCTAssertEqual(scheduler.submissions, 0)
-        // The Mac accepted the request, but its reply was lost.
+        XCTAssertNil(activity.state)
         monitor.observe(CodeJob(id: "accepted", title: "Build Orbit"))
-        XCTAssertEqual(scheduler.submissions, 1)
-        let task = scheduler.launch()
-        XCTAssertTrue(task.completions.isEmpty)
-        XCTAssertEqual(monitor.job?.state, .running)
+        XCTAssertEqual(activity.starts, ["accepted"])
+        XCTAssertEqual(activity.state?.phase, .running)
     }
-    func testExpirationDoesNotRestartActivityOnPollingForegroundOrRelaunch() async throws {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
-        let job = CodeJob(id: "running", title: "Build Orbit")
-        monitor.observe(job)
-        let task = scheduler.launch()
-        try await expire(task)
-        XCTAssertEqual(task.completions, [true], "Ending phone monitoring must not announce a failed Mac build")
-        XCTAssertEqual(task.title, "Check build in Orbit")
-        XCTAssertEqual(task.subtitle, "Your Mac has the latest status.")
-        XCTAssertNil(task.expirationHandler)
-        for _ in 0..<3 { monitor.activated(); monitor.observe(job) }
-        XCTAssertEqual(scheduler.submissions, 1)
-        XCTAssertEqual(monitor.job?.state, .running, "Only the monitor expired; the Mac build is still running")
-        let restoredScheduler = Scheduler(), restored = self.monitor(restoredScheduler)
-        restored.observe(job)
+
+    func testRelaunchReconcilesTheExistingActivityWithTheMacResult() async {
+        let activity = BuildActivity()
+        let job = CodeJob(id: "running", title: "Build")
+        monitor(activity).observe(job)
+        let finished = expectation(description: "Restored monitor reports the existing job's outcome")
+        let restored = monitor(activity, status: { id in CodeJob(id: id, title: "Build", state: .succeeded) })
+        activity.onReport = { if $0.phase == .succeeded { finished.fulfill() } }
         restored.activated()
-        XCTAssertEqual(restoredScheduler.submissions, 0)
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(activity.kept, job.id)
+        XCTAssertEqual(activity.starts, ["running"])
+        XCTAssertEqual(restored.job?.state, .succeeded)
+    }
+
+    func testRelaunchDoesNotRequestAnotherActivityForTheSameRunningJob() {
+        let activity = BuildActivity()
+        let job = CodeJob(id: "running", title: "Build")
+        monitor(activity).observe(job)
+        let restored = monitor(activity)
+        for _ in 0..<3 { restored.observe(job); restored.activated() }
+        XCTAssertEqual(activity.starts, ["running"])
         XCTAssertEqual(restored.job?.state, .running)
-        XCTAssertTrue(restored.backgroundMessage.contains("Come back to check progress"))
     }
-    func testConfirmedInstallAfterExpirationDoesNotLeaveAFailedActivityOrRestartMonitoring() async throws {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
-        var job = CodeJob(id: "reader", title: "Build & Install · LunaReader")
-        job.builtAt = Date()
-        job.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.80, end: 0.93, estimatedSeconds: 40)
-        monitor.observe(job)
-        let task = scheduler.launch()
-        try await expire(task)
-        XCTAssertEqual(monitor.job?.state, .running)
-        XCTAssertEqual(task.completions, [true])
-        XCTAssertEqual(task.title, "App built")
-        job.state = .succeeded; monitor.accept(job)
-        XCTAssertEqual(monitor.job?.state, .succeeded)
-        XCTAssertEqual(monitor.fraction, 1)
-        XCTAssertEqual(scheduler.submissions, 1)
-        XCTAssertEqual(task.completions, [true], "An expired task must only complete once")
-    }
-    func testConfirmedSuccessReplacesTheLastInstallingStageInActivity() {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
-        var job = CodeJob(id: "reader", title: "Build & Install · LunaReader")
-        job.builtAt = Date()
-        job.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.80, end: 0.93, estimatedSeconds: 40)
-        monitor.observe(job)
-        let task = scheduler.launch()
-        job.state = .succeeded; monitor.accept(job)
-        XCTAssertEqual(task.completions, [true])
-        XCTAssertEqual(task.title, "Build completed")
-        XCTAssertEqual(task.progress.fractionCompleted, 1)
-    }
-    func testLateFailedJobWithAnOldHandoffIsStillAFailure() {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
+
+    func testFailureTakesPrecedenceOverAnOldHandoff() {
+        let activity = BuildActivity(), monitor = monitor(activity)
         var job = CodeJob(id: "self", title: "Build Orbit")
         monitor.observe(job)
-        job.state = .failed; job.installHandoff = CodeInstallHandoff(acknowledged: true)
-        monitor.accept(job)
-        let task = scheduler.launch()
-        XCTAssertEqual(task.completions, [false])
-        XCTAssertEqual(task.title, "Build failed")
-    }
-    func testRejectedSubmissionIsNotRetriedByStatusPolls() {
-        let scheduler = Scheduler(); scheduler.reject = true
-        let monitor = monitor(scheduler), job = CodeJob(id: "running", title: "Build")
-        monitor.observe(job)
-        for _ in 0..<3 { monitor.activated(); monitor.observe(job) }
-        XCTAssertEqual(scheduler.submissions, 1)
-        XCTAssertEqual(monitor.job?.state, .running)
-    }
-    func testLateLaunchAfterConfirmedSuccessCompletesSuccessfully() {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
-        var job = CodeJob(id: "fast", title: "Build")
-        monitor.observe(job)
-        job.state = .succeeded; monitor.accept(job)
-        let task = scheduler.launch()
-        XCTAssertEqual(task.completions, [true])
-        XCTAssertEqual(task.progress.fractionCompleted, 1)
-    }
-    func testSelfInstallFinishesUnknownProgressBeforeAcknowledgementAndNeverRestarts() async {
-        let scheduler = Scheduler()
-        var task: BackgroundTask!
-        let monitor = CodeBuildMonitor(client: CodeClient { _ in
-            await MainActor.run {
-                XCTAssertEqual(task.completions, [true])
-                XCTAssertEqual(task.progress.fractionCompleted, 1)
-            }
-            throw CodeFailure("Lost acknowledgement reply")
-        }, defaults: defaults, peerID: { "mac" }, background: scheduler, isActive: { true }, pollAutomatically: false)
-        var job = CodeJob(id: "self", title: "Build Orbit")
-        monitor.observe(job); task = scheduler.launch()
-        XCTAssertLessThan(task.progress.fractionCompleted, 1)
-        job.installHandoff = CodeInstallHandoff()
-        monitor.accept(job)
-        XCTAssertEqual(task.completions, [true])
-        XCTAssertNil(task.expirationHandler)
-        await Task.yield()
-        monitor.activated(); monitor.observe(job)
-        XCTAssertEqual(scheduler.submissions, 1)
-        XCTAssertEqual(monitor.job?.state, .running, "Handoff is not confirmed installation")
-        let restoredScheduler = Scheduler(), restored = self.monitor(restoredScheduler)
-        restored.observe(job); restored.activated()
-        XCTAssertEqual(restoredScheduler.submissions, 0)
-    }
-    func testSelfInstallBeforeSchedulerLaunchCompletesLateActivitySuccessfully() {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
-        var job = CodeJob(id: "self", title: "Build Orbit")
-        monitor.observe(job)
+        job.state = .failed
         job.installHandoff = CodeInstallHandoff(acknowledged: true)
         monitor.accept(job)
-        let task = scheduler.launch()
-        XCTAssertEqual(task.completions, [true])
-        XCTAssertEqual(task.progress.fractionCompleted, 1)
-        XCTAssertNil(task.expirationHandler)
-        monitor.activated(); monitor.observe(job)
-        XCTAssertEqual(scheduler.submissions, 1)
+        XCTAssertEqual(activity.state?.phase, .failed)
+    }
+
+    func testSelfInstallWaitsForActivityEndBeforeAcknowledgement() async {
+        let activity = BuildActivity()
+        var ended = false
+        let acknowledged = expectation(description: "Handoff is acknowledged after activity ends")
+        activity.delivery = {
+            await Task.yield()
+            ended = true
+        }
+        let monitor = CodeBuildMonitor(client: CodeClient { _ in
+            await MainActor.run {
+                XCTAssertTrue(ended)
+                XCTAssertEqual(activity.state?.phase, .handoff)
+                acknowledged.fulfill()
+            }
+            throw CodeFailure("Lost acknowledgement reply")
+        }, defaults: defaults, peerID: { "mac" }, activity: activity, isActive: { true }, pollAutomatically: false)
+        var job = CodeJob(id: "self", title: "Build Orbit")
+        monitor.observe(job)
+        job.installHandoff = CodeInstallHandoff()
+        monitor.accept(job)
+        await fulfillment(of: [acknowledged], timeout: 3)
+        XCTAssertEqual(activity.starts, ["self"])
         XCTAssertEqual(monitor.job?.state, .running)
     }
-    func testOldExpirationCannotFailTheNextBuildAndActualFailureIsPreserved() async throws {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
-        var first = CodeJob(id: "one", title: "Build")
-        monitor.observe(first)
-        let oldTask = scheduler.launch(), oldExpiration = oldTask.expirationHandler
-        first.state = .succeeded; monitor.accept(first)
-        try monitor.begin(title: "Build again")
-        var next = CodeJob(id: "two", title: "Build again")
-        monitor.accept(next)
-        let currentTask = scheduler.launch()
-        oldExpiration?(); await Task.yield()
-        XCTAssertTrue(currentTask.completions.isEmpty)
-        XCTAssertEqual(scheduler.submissions, 2)
-        next.state = .failed; monitor.accept(next)
-        XCTAssertEqual(currentTask.completions, [false])
-        XCTAssertEqual(currentTask.title, "Build failed")
-        XCTAssertEqual(oldTask.completions, [true])
-        XCTAssertEqual(monitor.job?.state, .failed)
+
+    func testLateRunningSnapshotCannotReplaceConfirmedResult() {
+        let activity = BuildActivity(), monitor = monitor(activity)
+        let job = CodeJob(id: "reader", title: "Build")
+        monitor.observe(job)
+        var result = job
+        result.state = .succeeded
+        monitor.accept(result)
+        monitor.observe(job)
+        XCTAssertEqual(activity.state?.phase, .succeeded)
+        XCTAssertEqual(monitor.job?.state, .succeeded)
     }
+
     func testHandoffTimeoutExplainsRecoveryWhileRetainingTheMacJob() {
-        let scheduler = Scheduler(), monitor = monitor(scheduler)
+        let activity = BuildActivity(), monitor = monitor(activity)
         let target = CodeOvernightTarget(peerID: "mac", deviceID: "fixture",
             project: CodeProject(path: "/Fixture/App.xcodeproj", scheme: "App"), branch: "main", generation: "fixture")
         var retained = CodeOvernightJob(requestID: "request", invocationID: "fixture", target: target)
@@ -263,41 +220,40 @@ import OrbitCore
             recovery: "The build finished, but the update couldn’t start installing. Reopen Orbit and try the build again.")
         monitor.observe(retained.monitoring())
         XCTAssertEqual(monitor.backgroundMessage, retained.error?.recovery)
-        XCTAssertEqual(monitor.job?.state, .running, "The retained artifact can still install")
+        XCTAssertEqual(activity.state?.phase, .running)
     }
-    func testBackgroundAttemptIsScopedToThePairedMac() {
-        let scheduler = Scheduler(); var peer = "mac-one"
-        let monitor = monitor(scheduler, peer: { peer })
-        monitor.observe(CodeJob(id: "same-id", title: "Build"))
-        let oldTask = scheduler.launch()
-        peer = "mac-two"; monitor.activated()
-        XCTAssertEqual(oldTask.completions, [true])
-        XCTAssertEqual(oldTask.title, "Check build in Orbit")
-        monitor.observe(CodeJob(id: "same-id", title: "Build"))
-        XCTAssertEqual(scheduler.submissions, 2)
+
+    func testActivityAttemptIsScopedToThePairedMac() {
+        let activity = BuildActivity()
+        var peer = "mac-one"
+        let monitor = monitor(activity, peer: { peer })
+        monitor.observe(CodeJob(id: "first", title: "Build"))
+        peer = "mac-two"
+        monitor.activated()
+        XCTAssertNil(activity.kept)
+        XCTAssertNil(monitor.job)
+        monitor.observe(CodeJob(id: "second", title: "Build"))
+        XCTAssertEqual(activity.starts, ["first", "second"])
     }
 }
 
-@MainActor private final class Scheduler: CodeBuildBackgroundScheduling {
-    var handler: (@MainActor (any CodeBuildBackgroundTask) -> Void)?
-    var submissions = 0
-    var cancellations = 0
-    var reject = false
-    func register(identifier: String, handler: @escaping @MainActor (any CodeBuildBackgroundTask) -> Void) { self.handler = handler }
-    func submit(identifier: String, title: String) throws {
-        submissions += 1
-        if reject { throw CodeFailure("Scheduler busy") }
+@MainActor private final class BuildActivity: CodeBuildActivityReporting {
+    typealias State = CodeBuildActivityAttributes.ContentState
+    var starts: [String] = []
+    var state: State?
+    var kept: String?
+    var onReport: ((State) -> Void)?
+    var delivery: (() async -> Void)?
+
+    func report(_ state: State, jobID: String, title: String, start: Bool) -> Task<Void, Never>? {
+        if start { starts.append(jobID) }
+        self.state = state
+        onReport?(state)
+        guard state.phase == .handoff, let delivery else { return nil }
+        return Task { await delivery() }
     }
-    func cancel(identifier: String) { cancellations += 1 }
-    func launch() -> BackgroundTask { let task = BackgroundTask(); handler?(task); return task }
-}
-@MainActor private final class BackgroundTask: CodeBuildBackgroundTask {
-    let progress = Progress(totalUnitCount: 1000)
-    var expirationHandler: (() -> Void)?
-    var completions: [Bool] = []
-    var onComplete: (() -> Void)?
-    var title = ""
-    var subtitle = ""
-    func updateTitle(_ title: String, subtitle: String) { self.title = title; self.subtitle = subtitle }
-    func setTaskCompleted(success: Bool) { completions.append(success); onComplete?() }
+
+    func removeActivities(except jobID: String?) {
+        kept = jobID
+    }
 }

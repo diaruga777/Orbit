@@ -149,12 +149,12 @@ iOS update, Orbit keeps the signed build and waits for the phone. Open the phone
 in a compatible Xcode, then use the same build job to finish installation. An interrupted build reply asks you
 to check Apps before retrying, since the Mac may already be building.
 
-The Live Activity shows **Build completed** once your Mac confirms success. If
-iOS ends monitoring, Orbit briefly checks the job for a final result. If only
-compilation is confirmed, it shows **App built**. Otherwise, open Orbit to check the latest status. The progress sheet centers the app
-name and uses the same bar as the Live Activity. The app icon fills from bottom
-to top as it builds, then shows circular progress during installation. A notice
-tells you when you can switch apps.
+The Live Activity uses the Mac’s build and install status. When iOS pauses
+background updates, it asks you to open Orbit for the latest status. The Mac
+keeps working, and Orbit checks the result when you return. The Apps grid and
+progress sheet both show the app icon filling from bottom to top as it builds,
+then show circular progress during installation. The sheet also tells you when
+you can switch apps.
 
 ## 1. Prepare your Mac and Apple account
 

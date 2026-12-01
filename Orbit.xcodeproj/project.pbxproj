@@ -29,6 +29,7 @@
 		672C9DF4FEB7ECCFBCEFC50E /* OrbitMacUpdateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A637F8398E9BC1A90136173 /* OrbitMacUpdateView.swift */; };
 		73F4F90972AD09AB8CF57F59 /* OrbitDiagnosticWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0891620B0777DC9CC77B1F32 /* OrbitDiagnosticWindow.swift */; };
 		765C5B90D30DEBFB1781A916 /* OrbitWidgetUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A6A977103D45EE1C2401BEF /* OrbitWidgetUI */; };
+		7CA5E2F6A1456D85F86D9FE8 /* OrbitBuildActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A669D032AED10DFD2C030F7C /* OrbitBuildActivityWidget.swift */; };
 		7DFE97E967831ECBD61FBA92 /* OrbitOptionalSetupUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE4C6A734F60EA341E3E3733 /* OrbitOptionalSetupUITests.swift */; };
 		7F9D90A3F6A84FB66E00BAB9 /* OrbitMacAppletsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A047289DD1B1804E32256CF /* OrbitMacAppletsView.swift */; };
 		803B9A0FA4910B40D7679C2B /* OrbitPhoneConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97811297AE1EF362A94D4E75 /* OrbitPhoneConnection.swift */; };
@@ -40,6 +41,7 @@
 		98B54526E6246FCC92CBDAD7 /* OrbitConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E795D3B6424F9FD7842AB186 /* OrbitConnectionsView.swift */; };
 		99C2308D252FCFD77BA22DA6 /* OrbitTargetBuildPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E9AED1C6F9FF84C40D4B6B /* OrbitTargetBuildPreview.swift */; };
 		9C0EEC097E9F0AF319575CCF /* OrbitWidgetsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 513842FABB3361E949EB9EFB /* OrbitWidgetsUITests.swift */; };
+		B5929E2EFD0D360048A55FA2 /* OrbitCore in Frameworks */ = {isa = PBXBuildFile; productRef = CBE33AC167E1C5BBA7C91A97 /* OrbitCore */; };
 		B63D30665E36011EF11BF121 /* OrbitMacView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DE2F5EF6144BD46114C604C /* OrbitMacView.swift */; };
 		C31003C286B425BF85F7198C /* OrbitAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C98699AB088CAE924C1A6654 /* OrbitAppDelegate.swift */; };
 		CCE47064B39593B99AA40012 /* OrbitMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92075F2D241F7371C6EE4965 /* OrbitMacApp.swift */; };
@@ -128,6 +130,7 @@
 		93E43D9E19F5EF7D480B0771 /* Orbit.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Orbit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		97811297AE1EF362A94D4E75 /* OrbitPhoneConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbitPhoneConnection.swift; sourceTree = "<group>"; };
 		A16D5F0B609486CA8707CEE2 /* OrbitMacClient.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrbitMacClient.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A669D032AED10DFD2C030F7C /* OrbitBuildActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbitBuildActivityWidget.swift; sourceTree = "<group>"; };
 		AA0E97AE18D6AF113D5ECCC8 /* Orbit.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Orbit.entitlements; sourceTree = "<group>"; };
 		ACC37FFD45B58CD19037BAD0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AD9F1F445E318683CBE8B089 /* OrbitMCPService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbitMCPService.swift; sourceTree = "<group>"; };
@@ -159,6 +162,7 @@
 			files = (
 				765C5B90D30DEBFB1781A916 /* OrbitWidgetUI in Frameworks */,
 				D3CE57A2EE32EE8086A96E0D /* OrbitWidgets in Frameworks */,
+				B5929E2EFD0D360048A55FA2 /* OrbitCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -275,6 +279,7 @@
 			isa = PBXGroup;
 			children = (
 				12259E85EF538BDF636E025B /* Info.plist */,
+				A669D032AED10DFD2C030F7C /* OrbitBuildActivityWidget.swift */,
 				8705C6EC24C758AAC19CAC98 /* OrbitWidget.swift */,
 				BB883B048565FCA0E44625B3 /* OrbitWidgets.entitlements */,
 			);
@@ -398,6 +403,7 @@
 			packageProductDependencies = (
 				5A6A977103D45EE1C2401BEF /* OrbitWidgetUI */,
 				04CCF5A761401DFA041807A2 /* OrbitWidgets */,
+				CBE33AC167E1C5BBA7C91A97 /* OrbitCore */,
 			);
 			productName = OrbitWidgetExtension;
 			productReference = 34E8432361EB5515FF4C5BB0 /* OrbitWidgetExtension.appex */;
@@ -678,6 +684,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7CA5E2F6A1456D85F86D9FE8 /* OrbitBuildActivityWidget.swift in Sources */,
 				4A4133D47CC82432D06F74CB /* OrbitWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1268,6 +1275,10 @@
 		7E0D3D8257BD92378A6751A7 /* OrbitRefresh */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = OrbitRefresh;
+		};
+		CBE33AC167E1C5BBA7C91A97 /* OrbitCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OrbitCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

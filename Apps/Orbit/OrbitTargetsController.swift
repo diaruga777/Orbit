@@ -348,7 +348,13 @@ import OrbitTransport
         }
         let built = (row["lastSuccess"] as? Double).flatMap { $0.isFinite && $0 >= Date.distantPast.timeIntervalSinceReferenceDate && $0 <= Date.distantFuture.timeIntervalSinceReferenceDate ? Date(timeIntervalSinceReferenceDate: $0) : nil }
         cell.setLastBuilt(built, id: id)
-        cell.icon.image = targetIconData(row).flatMap { UIImage(data: $0) } ?? UIImage(systemName: "app.dashed")
+        let catalogArtwork = targetIconData(row)
+        let builtArtwork = job?.appIcon?.png
+        cell.icon.setArtwork(job?.state == .running ? builtArtwork ?? catalogArtwork : catalogArtwork ?? builtArtwork)
+        let artworkJob = job?.state == .running || job?.state == .succeeded ? job : nil
+        let fraction = artworkJob.flatMap { monitor?.fraction(for: $0) } ?? 0
+        cell.icon.update(job: artworkJob, fraction: fraction,
+                         animated: cell.window != nil && !UIAccessibility.isReduceMotionEnabled)
         cell.progress.isHidden = !busy; cell.progress.update(job)
         cell.progress.accessibilityIdentifier = "OrbitTargetProgress:" + id
     }

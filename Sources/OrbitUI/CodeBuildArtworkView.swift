@@ -2,50 +2,54 @@
 import UIKit
 import OrbitCore
 
-@MainActor final class CodeBuildArtworkView: UIView {
+@MainActor public final class CodeBuildArtworkView: UIView {
     private let faded = UIImageView()
     private let filled = UIImageView()
     private let fill = UIView()
     private let dial = UIView()
     private let revealed = UIImageView()
-    private let dialSize: CGFloat = 56
     private let wedge = CAShapeLayer()
     private var fillHeight: NSLayoutConstraint!
+    private let placeholder: UIImage?
+    private let artworkMode: UIView.ContentMode
     private var artwork: Data?
+    private var jobID: String?
     private var fillFraction = 0.0
     private var installFraction: Double?
     private var finished = false
 
-    init() {
+    public init(compact: Bool = false) {
+        let dialSize: CGFloat = compact ? 35 : 56
+        artworkMode = compact ? .scaleAspectFit : .scaleAspectFill
+        placeholder = UIImage(systemName: "app.dashed", withConfiguration: compact ? nil : UIImage.SymbolConfiguration(pointSize: 60))
         super.init(frame: .zero)
-        backgroundColor = .secondarySystemBackground
+        backgroundColor = compact ? .clear : .secondarySystemBackground
+        isUserInteractionEnabled = false
         clipsToBounds = true
-        layer.cornerRadius = 22
+        layer.cornerRadius = compact ? 14 : 22
         layer.cornerCurve = .continuous
         isAccessibilityElement = true
         accessibilityTraits = [.image]
         accessibilityLabel = "App icon"
         accessibilityIdentifier = "CodeBuildArtwork"
 
-        faded.alpha = 0.12
         for image in [faded, filled, revealed] {
-            image.tintColor = .secondaryLabel
+            image.tintColor = compact ? .tertiaryLabel : .secondaryLabel
             image.contentMode = .scaleAspectFit
-            image.image = UIImage(systemName: "app.dashed", withConfiguration: UIImage.SymbolConfiguration(pointSize: 60))
+            image.image = placeholder
         }
+        fill.alpha = 0
         fill.clipsToBounds = true
         dial.alpha = 0
-        dial.backgroundColor = UIColor.black.withAlphaComponent(0.12)
+        dial.backgroundColor = UIColor.black.withAlphaComponent(0.08)
         dial.layer.cornerRadius = dialSize / 2
         dial.clipsToBounds = true
-        dial.layer.borderWidth = 1.5
-        dial.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
 
         // Reveal the artwork inside the dial as a stroke sweeps clockwise
         // from twelve o'clock. The stroke reaches the center of the circle.
         let reveal = UIView()
         let center = dialSize / 2
-        let radius = (center - dial.layer.borderWidth) / 2
+        let radius = center / 2
         wedge.frame = CGRect(x: 0, y: 0, width: dialSize, height: dialSize)
         wedge.path = UIBezierPath(arcCenter: CGPoint(x: center, y: center), radius: radius,
                                  startAngle: -.pi / 2, endAngle: 3 * .pi / 2, clockwise: true).cgPath
@@ -54,7 +58,7 @@ import OrbitCore
         wedge.lineWidth = radius * 2
         wedge.strokeEnd = 0
         reveal.layer.mask = wedge
-        revealed.backgroundColor = .secondarySystemBackground
+        revealed.backgroundColor = backgroundColor
         for child in [faded, fill, filled, dial, reveal, revealed] { child.translatesAutoresizingMaskIntoConstraints = false }
         addSubview(faded)
         addSubview(fill)
@@ -91,12 +95,18 @@ import OrbitCore
         ])
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    public required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func setArtwork(_ png: Data?) {
-        guard let png, png != artwork else { return }
+    public func setArtwork(_ png: Data?) {
+        guard png != artwork else { return }
         artwork = png
-        guard let image = UIImage(data: png) else { return }
+        guard let png, let image = UIImage(data: png), image.size.width > 0, image.size.height > 0 else {
+            for view in [faded, filled, revealed] {
+                view.image = placeholder
+                view.contentMode = .scaleAspectFit
+            }
+            return
+        }
         let scale = min(1, 288 / max(image.size.width, image.size.height))
         let size = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
         let format = UIGraphicsImageRendererFormat()
@@ -110,15 +120,34 @@ import OrbitCore
         faded.image = image
         filled.image = dimmed
         revealed.image = image
-        for view in [faded, filled, revealed] { view.contentMode = .scaleAspectFill }
+        for view in [faded, filled, revealed] { view.contentMode = artworkMode }
     }
 
-    override func layoutSubviews() {
+    public override func layoutSubviews() {
         fillHeight.constant = bounds.height * fillFraction
         super.layoutSubviews()
     }
 
-    func update(job: CodeJob, fraction: Double, animated: Bool) {
+    public func update(job: CodeJob?, fraction: Double, animated: Bool) {
+        let changedJob = jobID != job?.id
+        if changedJob {
+            jobID = job?.id
+            fillFraction = 0
+            installFraction = nil
+            finished = false
+            fillHeight.constant = 0
+            for view in [dial, faded, fill] { view.layer.removeAllAnimations() }
+            UIView.performWithoutAnimation {
+                dial.alpha = 0
+                faded.alpha = job == nil ? 1 : 0.12
+                fill.alpha = job == nil ? 0 : 1
+                layoutIfNeeded()
+            }
+            wedge.removeAnimation(forKey: "strokeEnd")
+            setWedge(0, duration: 0)
+            accessibilityValue = job == nil ? nil : "Building"
+        }
+        guard let job else { return }
         let succeeded = job.state == .succeeded
         let phase = installationProgress(for: job)
         let built = job.builtAt != nil || job.installHandoff != nil || phase != nil || succeeded
@@ -134,7 +163,7 @@ import OrbitCore
         finished = succeeded
         accessibilityValue = succeeded ? "Complete" : phase != nil ? "Installing" : built ? "Build complete" : "Building"
 
-        let duration = animated ? 0.32 : 0
+        let duration = animated && !(succeeded && changedJob) ? 0.32 : 0
         if fillChanged {
             fillHeight.constant = bounds.height * nextFill
             UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {

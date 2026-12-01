@@ -1104,12 +1104,12 @@ or marketplace acceptance was performed.
 
 ## Build activity lifecycle
 
-`OrbitMonitorTests/CodeBuildMonitorTests` drives the production monitor with an
-injected scheduler on Simulator. It checks slow/interrupted startup, one activity
-after acceptance, expiration and submission rejection across polls/foreground/
-relaunch, late successful launch, stale expiration after a new build, peer
-isolation, real build failure and completion before self-install acknowledgement.
-The fixture never connects to a Mac or phone. Run with:
+`OrbitMonitorTests/CodeBuildMonitorTests` drives the production monitor with
+an injected Live Activity reporter on Simulator. It covers accepted and
+interrupted startup, successful installs while backgrounded, expiration during
+installation, reconnection, result recovery on foreground or relaunch, peer
+changes, actual failure and cancellation, and self-install acknowledgement
+after ending the activity. The fixture never connects to a Mac or phone. Run with:
 
 ```sh
 xcodebuild test -project Orbit.xcodeproj -scheme OrbitMonitor \
@@ -1117,10 +1117,10 @@ xcodebuild test -project Orbit.xcodeproj -scheme OrbitMonitor \
   -only-testing:OrbitMonitorTests
 ```
 
-Physical acceptance separately checks a long Orbit self-build, leaving/reopening
-the app and the system activity, iOS expiration/dismissal, and the final native
-installation/readback. iOS still controls background lifetime; synthetic scheduler
-checks do not establish actual system activity delivery or physical installation.
+Physical acceptance checks leaving Orbit during installation, the ActivityKit
+stale status after iOS suspends polling, restoring the confirmed result on
+return, and native installation/readback. Repeat with an Orbit self-build to
+check the handoff. Test Lock Screen and Dynamic Island delivery on the phone.
 
 Build-activity verification (2026-11-03): bootstrap generated native dependencies
 in committed detached source. All 243 Swift checks completed without failures
@@ -1201,20 +1201,21 @@ or marketplace acceptance was performed.
 
 ## Remote build result and monitoring expiration
 
-The Simulator monitor suite compares the sheet and system activity progress
-fractions through compilation, repeated snapshots and installation. It exercises success, failure and cancellation
-during the final status check at expiration. A stalled reply must release the
-activity within the deadline. If installation is still pending after compilation,
-the activity says **App built** and foreground polling can later confirm the result
-without starting another activity.
-Other cases check explicit completed/failed activity titles, failure taking
-precedence over a retained handoff, and ending monitoring on a peer change.
+The Simulator monitor suite compares the sheet and Live Activity progress
+fractions through compilation, repeated snapshots and installation. It checks
+that the Live Activity retains the last ongoing install snapshot when background
+monitoring expires. Foreground polling then delivers a confirmed result to the
+existing activity. It also covers a late running snapshot after confirmed success
+and failure taking precedence over a retained handoff.
 `testAppsBuildShowsLiveProgressConsoleAndCompletion` also checks a centered app
 heading, separate action label and no overlap with Done in the actual sheet.
 `testBuildArtworkAndNoticeKeepTheirLayoutThroughInstallation` checks that a
 long Xcode operation and a switch-apps notice leave the icon, bar and operation
 in place at an accessibility text size. It checks the artwork as it builds,
-installs and completes. These checks use synthetic jobs in Simulator. System
+installs and completes after switching away during installation.
+`testAppsGridShowsTheSameBuildAndInstallIconProgress`
+checks the Apps grid's fixed icon geometry and the same phases after dismissing
+the sheet. These checks use synthetic jobs in Simulator. System
 Live Activity delivery and physical installation have separate acceptance checks.
 
 Remote-result verification (2026-11-04): bootstrap generated native dependencies

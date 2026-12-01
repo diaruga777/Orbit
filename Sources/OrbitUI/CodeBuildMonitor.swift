@@ -1,6 +1,5 @@
 #if os(iOS)
 import UIKit
-import BackgroundTasks
 import OrbitCore
 
 /// Owns the startup lease and job polling independently of the selected tab or modal.
@@ -16,24 +15,20 @@ import OrbitCore
     private var acknowledgingInstall = false
     private var installLease: UIBackgroundTaskIdentifier = .invalid
     private var lease: UIBackgroundTaskIdentifier = .invalid
-    private var continued: (any CodeBuildBackgroundTask)?
+    private var monitoringLease: UIBackgroundTaskIdentifier = .invalid
     private var activityProgress = CodeBuildActivityProgress()
     private var hasConfirmedStatus = false
-    private var expirationDeadline: Task<Void, Never>?
-    private let background: any CodeBuildBackgroundScheduling
+    private let activity: any CodeBuildActivityReporting
     private let isActive: @MainActor () -> Bool
-    private var requested = false
     private var title = "Build"
     private var disconnected = false
-    private var monitoringStopped = false
     public private(set) var job: CodeJob?
     public private(set) var isStarting = false
     public var becameIdle: (() -> Void)?
-    private var activityKey: String { "Code.backgroundJob." + peer }
+    private var activityKey: String { "Code.buildActivityJob." + peer }
     private var handoffKey: String { "Code.installHandoff." + peer }
     private var didHandOff: Bool { job.map { defaults.string(forKey: handoffKey) == $0.id } ?? false }
-    public var needsConnection: Bool { isStarting || acknowledgingInstall || (job?.state == .running && !monitoringStopped && !didHandOff) }
-    private var identifier: String { (Bundle.main.bundleIdentifier ?? "org.example.orbit.ios") + ".remote-build" }
+    private var activeJobKey: String { "Code.activeJob." + peer }
     public var fraction: Double { job.map { activityProgress.fraction(for: $0) } ?? 0 }
     public func fraction(for value: CodeJob) -> Double {
         guard let job, job.id == value.id else { return CodeBuildActivityProgress(value).fraction(for: value) }
@@ -56,37 +51,14 @@ import OrbitCore
         }
         if let message = job?.failureMessage { return message }
         if disconnected { return "Reconnecting… Your Mac can keep building while you wait." }
-        if monitoringStopped || !requested {
-            return "You can leave Orbit. Come back to check progress."
-        }
-        return "You can leave Orbit while your Mac builds."
+        return "You can leave Orbit. Come back to check progress."
     }
 
-    init(client: CodeClient, defaults: UserDefaults, peerID: @escaping () -> String, status: ((String) async throws -> CodeJob)? = nil, background: (any CodeBuildBackgroundScheduling)? = nil, isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }, pollAutomatically: Bool = true) {
+    init(client: CodeClient, defaults: UserDefaults, peerID: @escaping () -> String, status: ((String) async throws -> CodeJob)? = nil, activity: (any CodeBuildActivityReporting)? = nil, isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }, pollAutomatically: Bool = true) {
         self.status = status; self.client = client; self.defaults = defaults; self.peerID = peerID
-        self.background = background ?? CodeBuildSystemScheduler(); self.isActive = isActive
-        self.background.register(identifier: identifier) { [weak self] task in
-            guard let self else { task.setTaskCompleted(success: false); return }
-            if let job = self.job, job.state != .running {
-                self.finish(task, outcome: job.state == .succeeded ? .succeeded : job.state == .cancelled ? .cancelled : .failed); return
-            }
-            if self.didHandOff || self.job?.installHandoff != nil {
-                self.finish(task, outcome: .handoff); return
-            }
-            guard self.job?.shouldMonitorInBackground == true, !self.monitoringStopped else {
-                self.finish(task, outcome: .monitoringStopped); return
-            }
-            self.continued = task
-            OrbitDiagnostics.shared.record("build_activity", "started", ["job": self.job?.id ?? ""])
-            task.expirationHandler = { [weak self, weak task] in
-                Task { @MainActor in
-                    guard let self, let task, self.continued === task else { return }
-                    self.reconcileExpiration(of: task)
-                }
-            }
-            self.publish()
-        }
+        self.activity = activity ?? CodeBuildLiveActivity(); self.isActive = isActive
         NotificationCenter.default.addObserver(self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(leavingForeground), name: UIApplication.willResignActiveNotification, object: nil)
         if pollAutomatically { timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.tick() }
         } }
@@ -97,17 +69,17 @@ import OrbitCore
         guard !isStarting, job?.state != .running else { throw CodeFailure("A build is already running. Wait for it or cancel it first.") }
         self.title = title; peer = peerID(); job = nil; isStarting = true
         activityProgress = CodeBuildActivityProgress(); hasConfirmedStatus = false
-        monitoringStopped = false; disconnected = false
+        disconnected = false
         defaults.removeObject(forKey: handoffKey)
         lease = UIApplication.shared.beginBackgroundTask(withName: "Start remote build") { [weak self] in
-            Task { @MainActor in self?.endLease() }
+            self?.endLease()
         }
         publish()
     }
     public func endStarting(peer origin: String) {
         guard peer == origin else { return }
         isStarting = false; endLease()
-        if job == nil { complete(success: false) }
+        if job == nil { becameIdle?() }
         publish()
     }
     public func accept(_ received: CodeJob) {
@@ -119,72 +91,84 @@ import OrbitCore
         if job?.id != value.id {
             activityProgress = CodeBuildActivityProgress()
             hasConfirmedStatus = false
-            monitoringStopped = defaults.string(forKey: activityKey) == value.id
         }
         job = value; isStarting = false; disconnected = false
         activityProgress.record(value)
-        defaults.set(value.id, forKey: "Code.activeJob." + peer)
+        defaults.set(value.id, forKey: activeJobKey)
+        if !isActive(), lease != .invalid { leavingForeground() }
         endLease()
-        if value.shouldMonitorInBackground { requestBackgroundMonitoring() }
+        let stage: String
+        let phase: CodeBuildActivityAttributes.ContentState.Phase
+        switch value.state {
+        case .running:
+            if value.installHandoff != nil || didHandOff {
+                phase = .handoff; stage = "Build complete · Updating Orbit…"
+            } else {
+                phase = .running
+                let detail = value.progressDetail.map { $0 + " · " } ?? ""
+                stage = String((detail + value.progressStage).prefix(180))
+            }
+        case .succeeded:
+            phase = .succeeded
+            let result = value.title.hasPrefix("Build & Install · ") ? "Installed on your phone" : "Build completed"
+            stage = value.includesLocalChanges == true ? result + "\nIncludes uncommitted changes." : result
+        case .failed: phase = .failed; stage = "Build failed"
+        case .cancelled: phase = .cancelled; stage = "Build cancelled"
+        }
+        let delivery = reportActivity(phase, stage: stage)
         publish()
-        if value.state != .running { complete(success: value.state == .succeeded) }
-        else if value.installHandoff != nil { prepareForInstall(value) }
+        if value.state != .running { complete(after: delivery) }
+        else if value.installHandoff != nil { prepareForInstall(value, after: delivery) }
     }
     /// Reattach status monitoring without starting another Mac build.
     public func observe(_ value: CodeJob) {
         guard !isStarting else { return }
         if job?.id == value.id, peer == peerID() { accept(value) }
         else if job?.state != .running, value.state == .running {
-            peer = peerID(); job = nil; title = value.title; monitoringStopped = false
+            peer = peerID(); job = nil; title = value.title
             accept(value)
         }
     }
-    private func requestBackgroundMonitoring() {
-        guard isActive(), !requested, !monitoringStopped, !didHandOff,
-              let job, job.shouldMonitorInBackground,
-              defaults.string(forKey: activityKey) != job.id else { return }
-        // A system expiration/dismissal ends this job's monitoring attempt. Neither
-        // catalog polls nor foreground/relaunch may create another system activity.
-        defaults.set(job.id, forKey: activityKey)
-        do {
-            try background.submit(identifier: identifier, title: title); requested = true
-            OrbitDiagnostics.shared.record("build_activity", "submitted", ["job": job.id])
-        } catch {
-            requested = false; monitoringStopped = true
-            OrbitDiagnostics.shared.error("build_activity", "submission_failed", error, ["job": job.id])
+    @discardableResult private func reportActivity(_ phase: CodeBuildActivityAttributes.ContentState.Phase, stage: String) -> Task<Void, Never>? {
+        guard let job else { return nil }
+        let start = phase == .running && isActive() && defaults.string(forKey: activityKey) != job.id
+        if start { defaults.set(job.id, forKey: activityKey) }
+        return activity.report(.init(phase: phase, stage: stage, progress: fraction), jobID: job.id, title: title, start: start)
+    }
+    @objc func leavingForeground() {
+        guard monitoringLease == .invalid, peer == peerID(), job?.shouldMonitorInBackground == true, !didHandOff else { return }
+        monitoringLease = UIApplication.shared.beginBackgroundTask(withName: "Check Mac build status") { [weak self] in
+            self?.monitoringExpired()
         }
     }
+    func monitoringExpired() {
+        OrbitDiagnostics.shared.record("build_activity", "monitoring_expired", ["job": job?.id ?? ""])
+        // ActivityKit marks the last snapshot stale if suspension prevents further polling.
+        endMonitoringLease()
+    }
     @objc public func activated() {
-        if peer != peerID() {
-            endBackgroundActivity(.monitoringStopped)
-            job = nil; isStarting = false; complete(success: false); peer = peerID()
+        endMonitoringLease()
+        let origin = peerID()
+        if peer != origin {
+            job = nil; isStarting = false; endLease(); peer = origin
+            activity.removeActivities(except: defaults.string(forKey: activeJobKey))
         }
-        requestBackgroundMonitoring()
         Task {
-            let origin = peerID(), key = "Code.activeJob." + peerID()
-            if job == nil, let id = defaults.string(forKey: key) {
-                if let value = try? await loadStatus(id), origin == peerID() {
-                    if value.state != .running, defaults.string(forKey: key) == id { defaults.removeObject(forKey: key) }
-                    observe(value)
+            if job == nil, let id = defaults.string(forKey: activeJobKey) {
+                if let value = try? await loadStatus(id), origin == peerID(),
+                   job == nil, !isStarting, defaults.string(forKey: activeJobKey) == id, value.id == id {
+                    title = value.title
+                    accept(value)
                 }
             }
             await tick()
         }
     }
     private func tick() async {
-        guard peer == peerID(), needsConnection || (isActive() && job?.state == .running) else { return }
-        // Keep the system activity honest while the Mac is unreachable.
-        if !disconnected { publish() }
-        guard let job, job.state == .running, !polling,
-              isActive() || continued != nil || acknowledgingInstall else { return }
-        let polledTask = continued
+        guard peer == peerID(), let job, job.state == .running, !polling,
+              isActive() || monitoringLease != .invalid || acknowledgingInstall else { return }
         polling = true
-        defer {
-            polling = false
-            if expirationDeadline != nil, let polledTask, continued === polledTask {
-                stopBackgroundMonitoring()
-            }
-        }
+        defer { polling = false }
         let origin = peer
         do {
             let value = try await loadStatus(job.id)
@@ -192,10 +176,10 @@ import OrbitCore
             hasConfirmedStatus = true
             accept(value)
         } catch {
-            guard origin == peerID(), self.job?.id == job.id else { return }
+            guard origin == peerID(), self.job?.id == job.id, self.job?.state == .running else { return }
             disconnected = true
-            continued?.updateTitle(title, subtitle: "Mac unreachable · progress paused")
-            NotificationCenter.default.post(name: Self.changed, object: self)
+            if !didHandOff { reportActivity(.running, stage: "Mac unreachable · Progress paused") }
+            publish()
         }
     }
     private func loadStatus(_ id: String) async throws -> CodeJob {
@@ -209,30 +193,29 @@ import OrbitCore
         controller.present(UINavigationController(rootViewController: CodeLogController(job: value, showConsole: console, monitor: self, iconPNG: iconPNG)), animated: true)
     }
     private func publish() {
-        if !disconnected {
-            if let task = continued, let job, job.state == .running {
-                activityProgress.apply(to: task.progress, for: job)
-            }
-            let detail = job?.progressDetail.map { $0 + " · " } ?? ""
-            continued?.updateTitle(title, subtitle: String("\(detail)\(stage)".prefix(180)))
-        }
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
-    private func prepareForInstall(_ value: CodeJob) {
+    private func prepareForInstall(_ value: CodeJob, after delivery: Task<Void, Never>?) {
         guard let handoff = value.installHandoff else { return }
         let origin = peer, id = value.id
-        // Persist before acknowledging. Relaunch must never create another
-        // continued-processing activity for the installation that replaces us.
+        // Persist before acknowledging so the install that replaces this app
+        // cannot start another activity after relaunch.
         defaults.set(id, forKey: handoffKey)
-        endBackgroundActivity(.handoff)
-        if handoff.acknowledged { if !acknowledgingInstall { becameIdle?() }; return }
+        if handoff.acknowledged {
+            releaseMonitoringLease(after: delivery)
+            if !acknowledgingInstall { becameIdle?() }
+            return
+        }
         guard !acknowledgingInstall else { return }
         acknowledgingInstall = true
         installLease = UIApplication.shared.beginBackgroundTask(withName: "Acknowledge Orbit update") { [weak self] in
-            Task { @MainActor in self?.endInstallLease() }
+            self?.endInstallLease()
         }
+        releaseMonitoringLease(after: delivery)
         Task {
             defer { acknowledgingInstall = false; endInstallLease(); becameIdle?() }
+            await delivery?.value
+            guard origin == peerID(), job?.id == id, job?.state == .running else { return }
             var request = CodeRequest(.acknowledgeInstall); request.jobID = id; request.handoffToken = handoff.token
             do {
                 guard let reply = try await client.call(request).job else { throw CodeFailure("Couldn’t start installing the update. Reconnect to your Mac and try again.") }
@@ -251,80 +234,42 @@ import OrbitCore
     private func endLease() {
         if lease != .invalid { UIApplication.shared.endBackgroundTask(lease); lease = .invalid }
     }
-    private func reconcileExpiration(of task: any CodeBuildBackgroundTask) {
-        guard expirationDeadline == nil else { return }
-        guard peer == peerID() else { stopBackgroundMonitoring(); return }
-        // A terminal reply can race expiration. Give one status read a short
-        // window, even when the transport is disconnected or ignores cancellation.
-        expirationDeadline = Task { @MainActor [weak self, weak task] in
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            guard let self, let task, self.continued === task else { return }
-            self.stopBackgroundMonitoring()
+    private func endMonitoringLease() {
+        if monitoringLease != .invalid {
+            UIApplication.shared.endBackgroundTask(monitoringLease)
+            monitoringLease = .invalid
         }
-        if !polling {
-            Task { @MainActor [weak self, weak task] in
-                guard let self, let task, self.continued === task else { return }
-                await self.tick()
+    }
+    private func releaseMonitoringLease(after delivery: Task<Void, Never>?) {
+        guard monitoringLease != .invalid else { return }
+        guard let delivery else { endMonitoringLease(); return }
+        let current = monitoringLease
+        Task {
+            await delivery.value
+            if monitoringLease == current { endMonitoringLease() }
+        }
+    }
+    private func complete(after delivery: Task<Void, Never>?) {
+        let activeKey = activeJobKey, handoffKey = handoffKey, id = job?.id
+        if let delivery {
+            Task {
+                // If iOS suspends this app before the activity ends, a later
+                // launch can still reconcile the saved job with the Mac.
+                await delivery.value
+                if defaults.string(forKey: activeKey) == id { defaults.removeObject(forKey: activeKey) }
+                if defaults.string(forKey: handoffKey) == id { defaults.removeObject(forKey: handoffKey) }
             }
+        } else {
+            defaults.removeObject(forKey: activeKey)
+            defaults.removeObject(forKey: handoffKey)
         }
-    }
-    private func stopBackgroundMonitoring() {
-        // Expiration may mean system resource pressure or user dismissal. The Mac
-        // owns accepted work; stopping phone monitoring must not kill that build.
-        monitoringStopped = true
-        OrbitDiagnostics.shared.record("build_activity", "expired", ["job": job?.id ?? ""])
-        endBackgroundActivity(.monitoringStopped)
-        endLease(); publish(); becameIdle?()
-    }
-    private enum BackgroundOutcome: String { case succeeded, failed, cancelled, handoff, monitoringStopped }
-    private func finish(_ task: any CodeBuildBackgroundTask, outcome: BackgroundOutcome) {
-        expirationDeadline?.cancel()
-        expirationDeadline = nil
-        task.expirationHandler = nil
-        let success = outcome != .failed && outcome != .cancelled
-        switch outcome {
-        case .succeeded:
-            let subtitle = job?.includesLocalChanges == true ? "Includes uncommitted changes." : "Open Orbit for details."
-            task.updateTitle("Build completed", subtitle: subtitle)
-        case .failed: task.updateTitle("Build failed", subtitle: "Open Orbit for details.")
-        case .cancelled: task.updateTitle("Build cancelled", subtitle: "Open Orbit for details.")
-        case .handoff: task.updateTitle("Build complete", subtitle: "Updating Orbit…")
-        case .monitoringStopped:
-            // This task owns phone monitoring, not the Mac job. End that session
-            // without presenting an unconfirmed remote build as a failed build.
-            if job?.builtAt != nil {
-                task.updateTitle("App built", subtitle: "Open Orbit to check the final result.")
-            } else {
-                task.updateTitle("Check build in Orbit", subtitle: "Your Mac has the latest status.")
-            }
-        }
-        if success {
-            let total = max(1, task.progress.totalUnitCount)
-            task.progress.totalUnitCount = total
-            task.progress.completedUnitCount = total
-        }
-        task.setTaskCompleted(success: success)
-        OrbitDiagnostics.shared.record("build_activity", "finished", ["job": job?.id ?? "", "success": String(success), "outcome": outcome.rawValue])
-    }
-    private func endBackgroundActivity(_ outcome: BackgroundOutcome) {
-        if let continued {
-            finish(continued, outcome: outcome)
-            self.continued = nil
-        } else if requested {
-            background.cancel(identifier: identifier)
-        }
-        requested = false
-    }
-    private func complete(success: Bool) {
-        endBackgroundActivity(success ? .succeeded : job?.state == .cancelled ? .cancelled : .failed)
-        endLease()
-        if job?.state != .running { defaults.removeObject(forKey: "Code.activeJob." + peer); defaults.removeObject(forKey: handoffKey) }
+        releaseMonitoringLease(after: delivery)
         becameIdle?()
     }
 }
 
-/// Keep the sheet and Live Activity on the same observed units even when the
-/// system declines to launch the activity or an install snapshot omits counts.
+/// Keep the sheet and Live Activity on the same observed units when an
+/// installation snapshot omits command counts.
 struct CodeBuildActivityProgress {
     private var completedCommands = 0
     private let limit = Int.max / 4
@@ -341,12 +286,6 @@ struct CodeBuildActivityProgress {
         if job.state == .succeeded { return 1 }
         let units = units(for: job)
         return Double(units.completed) / Double(units.total)
-    }
-
-    func apply(to progress: Progress, for job: CodeJob) {
-        let units = units(for: job)
-        if progress.totalUnitCount != units.total { progress.totalUnitCount = units.total }
-        if progress.completedUnitCount != units.completed { progress.completedUnitCount = units.completed }
     }
 
     private func units(for job: CodeJob) -> (completed: Int64, total: Int64) {

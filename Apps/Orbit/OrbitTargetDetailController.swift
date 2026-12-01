@@ -4,7 +4,7 @@ import OrbitUI
 
 /// Shared artwork and controls keep their size as the surrounding card expands.
 @MainActor final class OrbitTargetCard: UIView {
-    let icon = UIImageView()
+    let icon = CodeBuildArtworkView(compact: true)
     let name = UILabel()
     let progress = CodeBuildProgressView()
     let play = UIButton(type: .system)
@@ -17,8 +17,6 @@ import OrbitUI
         super.init(frame: frame)
         backgroundColor = .secondarySystemGroupedBackground
         layer.cornerRadius = 20; layer.cornerCurve = .continuous
-        icon.contentMode = .scaleAspectFit; icon.tintColor = .tertiaryLabel
-        icon.layer.cornerRadius = 14; icon.layer.cornerCurve = .continuous; icon.clipsToBounds = true
         icon.accessibilityIdentifier = "OrbitTargetIcon"
         name.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 22)
         name.numberOfLines = 2; name.textAlignment = .center

@@ -251,9 +251,9 @@ branch and device choices. Play sends `CodeDeviceBuild.installOnly = true` by
 default, using the existing generic-iOS compilation path and native install
 without `devicectl device process launch`. Opting in restores Build & Run and its
 device-specific destination. Accepted work belongs to the Mac and continues if
-phone monitoring disconnects. The `.remote-build` continued-processing task is
-declared in the phone's permitted background identifiers for status monitoring
-and the existing self-update handoff; iOS still controls its lifetime.
+phone monitoring disconnects. Orbit reports the Mac’s status in a local Live
+Activity and uses UIKit background time for monitoring and self-update
+acknowledgement.
 
 Profile refresh is scoped to the selected automatic-signing team, bundle identifier and phone. Only cache entries expiring before the requested lifetime are moved aside, with a recovery journal. Xcode does the actual provisioning. The built app and extensions are checked before deployment. Credentials remain in Apple's existing tools.
 
@@ -450,51 +450,41 @@ break editor requests, phone forwarding and self-update acknowledgement while
 Apps' separate build/status RPCs still appeared to work. Retained-job recovery
 messages remain visible in the running progress screen after a handoff timeout.
 
-Apps and Project share `CodeBuildMonitor`, restored from Luna Code's stage/task
-progress, console, durable job reattachment, reconnect handling and
-`BGContinuedProcessingTask` system Live Activity. Apps polls the shared Host
-catalog and includes the monitoring client's bundle ID in retained install-only
-jobs. Native and authorized remote installation still use the existing pipeline. Self-installation waits for the phone's acknowledgement after ending
-the activity. Successful compilation alone never completes installation.
-The system activity is submitted only after a running job is accepted; startup
-uses a short UIKit lease. The peer-scoped job ID records a single monitoring
-attempt across catalog polls, foreground transitions and relaunch. System
-expiration or a rejected submission stops background monitoring without failing
-the Mac job or automatically creating a replacement activity. Late launches use
-the latest confirmed terminal/handoff state, and stale expiration callbacks
-cannot stop a newer activity. On expiration the monitor reuses an outstanding
-status read or starts one final read. A one-second deadline releases the system
-task even if the transport stalls. A terminal reply received within that window
-sets the activity’s result. Otherwise the final title reports **App built** when
-the Mac has recorded a build date, or **Check build in Orbit**. A peer change
-ends monitoring immediately. Only a confirmed failure or cancellation completes
-the system task unsuccessfully. The scheduler cancels pending requests only.
+Apps and Project share `CodeBuildMonitor` for progress, console output and
+reattachment to durable Mac jobs. Once the Mac accepts a running job, Orbit
+can start one local ActivityKit Live Activity. The existing widget extension
+renders it on the Lock Screen and Dynamic Island. The peer-scoped job ID
+prevents duplicate activities across catalog polls, foreground transitions and
+relaunch. Orbit resumes a surviving activity by matching the saved active job.
+Switching Macs removes activities for the previous connection.
+
+A short UIKit lease keeps status polling alive when Orbit leaves the foreground.
+When iOS suspends Orbit, ActivityKit marks the last snapshot stale and prompts
+the user to open Orbit. A foreground status check can update that same activity
+with the final result. Only a confirmed Mac result displays success, failure
+or cancellation. The Mac owns the job and install stream throughout.
+
 The progress sheet uses a centered two-line navigation heading with the action
-above the app name. The app icon and progress bar stay in place as the operation
-changes. The operation has a fixed multiline area and fits longer Xcode messages
-by scaling down. A keep-open notice switches after the first confirmed status
+above the app name. The app icon, progress bar and operation stay in place as the
+operation changes. The keep-open notice switches after the first confirmed status
 poll. Orbit self-updates require an acknowledged handoff before the notice
-allows switching apps. The launch handler attaches the task and its
-expiration handler synchronously on the scheduler's main queue. Private
-`build_activity` diagnostics distinguish submitted, started, expired and finished
-monitoring from Mac build transitions. Handoff clears the expiration handler and finishes
-the system task before acknowledging install.
+allows switching apps. Orbit ends the Live Activity before acknowledging the
+handoff. Native and authorized remote installs use the existing install pipeline.
 Scheduled retained jobs expose their compilation snapshot alongside their durable
 installation state, translated by `CodeJob.targetStatus` for the same UI.
 Retained artifacts remain available for phone refresh, retries and reconciliation.
 
 Build work comes from bounded, incremental `xcodebuild -resultStreamPath` events:
 command sections open/close to update running/completed counts and the operation.
-The continued-processing activity and progress sheet use the same count of
+The Live Activity and progress sheet use the same count of
 observed work. They count acceptance, discovered Xcode commands, the built
 artifact and a final unit reserved for the Mac result. The denominator grows as
 Xcode discovers work. Compilation counts carry forward into installation, even
-when an install snapshot omits them. The sheet reveals the app artwork from the
-bottom up and completes the reveal when the build is recorded. Installation
-sweeps a circle clockwise as the Mac reports installation, verification and the
-final result. These are stage boundaries. Only confirmed job success fills the
-bar. Apps tiles and the Project summary use an activity indicator and live
-work counts while running.
+when an install snapshot omits them. The sheet and Apps cards share artwork
+that fills from the bottom up and completes the fill when the build is recorded.
+During installation a borderless circle sweeps clockwise as the Mac reports
+installation, verification and the final result. Only confirmed job success
+fills the bar. Apps cards and the Project summary also show live work counts.
 
 Orbit's detached checkout resolves its bundle prefix, exact phone bundle ID and
 team from the original ignored `Config/Local.xcconfig`, overriding stale catalog

@@ -32,8 +32,8 @@ targets:
             CFBundleURLSchemes: [orbit]
         NSLocalNetworkUsageDescription: Orbit connects to your Mac to edit files and build apps.
         OrbitWidgetKeychainGroup: $(AppIdentifierPrefix)$(ORBIT_IOS_BUNDLE_IDENTIFIER)
+        NSSupportsLiveActivities: true
         BGTaskSchedulerPermittedIdentifiers:
-          - $(PRODUCT_BUNDLE_IDENTIFIER).remote-build
           - $(PRODUCT_BUNDLE_IDENTIFIER).overnight-builds
           - $(PRODUCT_BUNDLE_IDENTIFIER).refresh-builds
           - $(PRODUCT_BUNDLE_IDENTIFIER).applet-poll
@@ -126,6 +126,8 @@ targets:
         product: OrbitWidgetUI
       - package: Orbit
         product: OrbitWidgets
+      - package: Orbit
+        product: OrbitCore
   OrbitUITests:
     type: bundle.ui-testing
     platform: iOS

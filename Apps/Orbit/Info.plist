@@ -4,7 +4,6 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).remote-build</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).overnight-builds</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).refresh-builds</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).applet-poll</string>
@@ -54,6 +53,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Orbit connects to your Mac to edit files and build apps.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>OrbitWidgetKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(ORBIT_IOS_BUNDLE_IDENTIFIER)</string>
 	<key>UIApplicationSceneManifest</key>

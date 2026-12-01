@@ -86,7 +86,14 @@ struct ScriptWidgetView: View {
         }.containerBackground(.fill.tertiary, for: .widget)
     }
 }
-@main struct OrbitScriptWidget: Widget {
+@main struct OrbitWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        OrbitScriptWidget()
+        OrbitBuildActivityWidget()
+    }
+}
+
+struct OrbitScriptWidget: Widget {
     let kind = "Orbit.JavaScript"
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: ScriptConfiguration.self, provider: ScriptProvider()) { entry in ScriptWidgetView(entry: entry) }
