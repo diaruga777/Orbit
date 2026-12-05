@@ -104,6 +104,24 @@ confirming removal returns to the updated Apps catalog.
 checks retained and pending cancellations, stale and failed job cleanup,
 idempotent removal, and continued access to the durable job after removal.
 
+## Xcode compatibility recovery
+
+`OrbitXcodeRecoveryTests` checks explicit device-OS errors, ambiguous
+CoreDevice errors, exact destination matching, compatible stable release
+selection, low-storage status and paired-phone request authorization.
+`scripts/test_setup_installer.sh` exercises the shared Mac installer’s private
+prompt and response handling with a fake secret. In Simulator,
+`CodeEditorUITests.testXcodeCompatibilityOffersMacUpdateAndReportsLowStorage`
+uses a mock Mac to check the build recovery button, approval prompt, download
+progress and storage retry.
+
+For physical acceptance, build against an iPhone that Xcode explicitly reports
+as unsupported. Request the update from the phone, approve it on the Mac, and
+compare phone progress with the Mac installer. If prompted, complete sign-in,
+license review and administrator approval on the Mac. When Orbit reports
+Xcode ready, retry and confirm the installed revision. A real Apple download
+and physical-device deployment are separate checks from the synthetic suite.
+
 ## SourceKit with a real disposable Xcode app
 
 `scripts/test_code_intelligence.sh` generates a UIKit fixture with a local package, builds it for Simulator and checks real SourceKit completion/diagnostics with unsaved edits. It leaves the fixture source unchanged and never launches an app or contacts a phone.

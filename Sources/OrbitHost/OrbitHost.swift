@@ -43,6 +43,7 @@ public actor OrbitHost {
         configuration.peerAliases?[peer] ?? peer
     }
     private var startingMacUpdate = false
+    public private(set) var xcodeUpdate: CodeXcodeUpdate?
     private let macTargets: OrbitMacTargets
     private let macUpdate: OrbitMacUpdate
     private let stateLock: OrbitStateLock
@@ -155,6 +156,55 @@ public actor OrbitHost {
     private func required(_ p: [String: Any], _ key: String) throws -> String {
         guard let value = p[key] as? String, !value.isEmpty else { throw CodeFailure("Provide \(key).") }; return value
     }
+    private func requestXcodeUpdate(for id: String) async throws -> CodeXcodeUpdate {
+        if let update = xcodeUpdate, update.phase.isWorking || update.phase == .awaitingMac { return update }
+        guard let target = targets.first(where: { $0.id == id && $0.mac == nil }),
+              let jobID = target.jobID ?? target.lastJobID else {
+            throw CodeFailure("Choose an app with an Xcode compatibility error.")
+        }
+        let data = try JSONSerialization.data(withJSONObject: await job(jobID))
+        guard let issue = try CodeJob.targetStatus(data).xcodeCompatibility,
+              targets.contains(where: { $0.id == id && ($0.jobID ?? $0.lastJobID) == jobID }) else {
+            throw CodeFailure("This build no longer reports an Xcode compatibility error. Refresh Apps.")
+        }
+        if let update = xcodeUpdate, update.phase.isWorking || update.phase == .awaitingMac { return update }
+        let update = CodeXcodeUpdate(targetID: id, issue: issue)
+        xcodeUpdate = update
+        return update
+    }
+
+    /// Only the Mac UI can move the installer past the approval stage.
+    public func beginXcodeUpdate(_ id: String) async throws -> CodeXcodeUpdate {
+        guard var update = xcodeUpdate, update.id == id, !update.phase.isWorking, update.phase != .ready,
+              !startingMacUpdate, startingTargets.isEmpty,
+              !targets.contains(where: { $0.mac != nil && $0.jobID != nil }) else {
+            throw CodeFailure("Wait for current Mac work to finish, then try again.")
+        }
+        update.phase = .checking; update.message = "Finding Xcode for your Mac…"
+        xcodeUpdate = update
+        do {
+            guard !(await macUpdate.isActive()) else { throw CodeFailure("Wait for Orbit Mac to finish updating, then try again.") }
+            try await service.beginMacUpdate()
+        } catch {
+            update.phase = .failed; update.message = error.localizedDescription
+            xcodeUpdate = update
+            throw error
+        }
+        return update
+    }
+
+    public func cancelXcodeUpdateRequest(_ id: String) {
+        guard var update = xcodeUpdate, update.id == id, update.phase == .awaitingMac else { return }
+        update.phase = .cancelled; update.message = "Xcode update cancelled on your Mac."
+        xcodeUpdate = update
+    }
+
+    public func publishXcodeUpdate(_ update: CodeXcodeUpdate) async {
+        guard xcodeUpdate?.id == update.id, xcodeUpdate?.phase.isWorking == true else { return }
+        xcodeUpdate = update
+        if !update.phase.isWorking { await service.endMacUpdate() }
+    }
+
     private func dispatch(_ method: String, _ p: [String: Any], peer: String?) async throws -> Any {
         switch method {
         case "app_debug_setup":
@@ -184,17 +234,24 @@ public actor OrbitHost {
                     "apps": try object(await appDiagnostics.list()),
                     "phones": configuration.trustedPeers,
                     "events": try object(diagnostics.recent(maximum: limit))]
+        case "xcode_update_status":
+            return try object(xcodeUpdate)
+        case "xcode_update_request":
+            return try object(await requestXcodeUpdate(for: required(p, "id")))
         case "mac_update_status":
             let value = await macUpdate.status()
-            if !startingMacUpdate, !(await macUpdate.isActive()) { await service.endMacUpdate() }
+            let active = await macUpdate.isActive()
+            if !startingMacUpdate && !active && xcodeUpdate?.phase.isWorking != true { await service.endMacUpdate() }
             return value
         case "mac_update_prepare":
             guard peer == nil else { throw CodeFailure("Start the update from Orbit’s Mac section.") }
+            guard xcodeUpdate?.phase.isWorking != true else { throw CodeFailure("Wait for Xcode to finish installing.") }
             try await service.beginMacUpdate()
             return ["ready": true]
         case "mac_update":
             let active = await macUpdate.isActive()
             if startingMacUpdate || active { return await macUpdate.status() }
+            guard xcodeUpdate?.phase.isWorking != true else { throw CodeFailure("Wait for Xcode to finish installing.") }
             startingMacUpdate = true
             defer { startingMacUpdate = false }
             try await service.beginMacUpdate()
@@ -237,7 +294,7 @@ public actor OrbitHost {
             return try object(await decoded(CodeRequest(.apps, path: path)).apps ?? [])
         case "browse": return try browse(p)
         case "targets":
-            if !updatingIcons {
+            if !updatingIcons, xcodeUpdate?.phase.isWorking != true {
                 updatingIcons = true
                 Task {
                     await populateMissingTargetIcons(discover: self.discoverTargetApps)
@@ -292,7 +349,7 @@ public actor OrbitHost {
             let path = try required(p, "path")
             return ["folder": try configureProjectsFolder(path)]
         case "setup_phone":
-            guard peer == nil, targets.allSatisfy({ $0.jobID == nil && $0.pendingRequest == nil }) else { throw CodeFailure("Finish active builds before changing phone setup.") }
+            guard peer == nil, xcodeUpdate?.phase.isWorking != true, targets.allSatisfy({ $0.jobID == nil && $0.pendingRequest == nil }) else { throw CodeFailure("Finish active builds before changing phone setup.") }
             let prefix = try required(p, "bundlePrefix")
             guard OrbitSetupState.validPrefix(prefix) else { throw CodeFailure("Choose a reverse-DNS bundle prefix.") }
             let bundleID = p["bundleID"] as? String ?? prefix + ".ios"
@@ -632,6 +689,7 @@ public actor OrbitHost {
     }
     private func start(_ index: Int, launch: Bool? = nil, monitorBundleID: String? = nil) async throws -> Any {
         let target = targets[index], id = target.id
+        guard xcodeUpdate?.phase.isWorking != true else { throw CodeFailure("Wait for Xcode to finish installing.") }
         guard !removingTargets.contains(id) else { throw CodeFailure("This app is being removed.") }
         if let jobID = target.jobID { return try await job(jobID) }
         guard startingTargets.insert(id).inserted else { throw CodeFailure("This build is already starting. Check Apps in a moment.") }
@@ -693,7 +751,7 @@ public actor OrbitHost {
         guard let current = targets.firstIndex(where: { $0.id == id }) else { throw CodeFailure("Target was removed.") }
         targets[current].pendingRequest = nil; targets[current].jobID = jobID; targets[current].lastJobID = jobID
         targets[current].jobKind = request.operation == .overnightSubmit ? "retained" : "build"
-        targets[current].failure = nil; try saveTargets()
+        targets[current].failure = nil; targets[current].xcodeCompatibility = nil; try saveTargets()
         diagnostics.record("build", "accepted", ["target": id, "job": jobID])
         if !removingTargets.contains(id), let retained = response.overnightJobs?.first, retained.state == .failed, retained.artifact != nil {
             // Submission returns the previous durable artifact. A fresh build
@@ -706,7 +764,7 @@ public actor OrbitHost {
     }
     public func tick(at date: Date = Date()) async {
         let active = await macUpdate.isActive()
-        if startingMacUpdate || active { return }
+        if startingMacUpdate || active || xcodeUpdate?.phase.isWorking == true { return }
         await service.endMacUpdate()
         for id in targets.map(\.id) {
             guard !removingTargets.contains(id), let i = targets.firstIndex(where: { $0.id == id }) else { continue }
@@ -721,6 +779,9 @@ public actor OrbitHost {
                     }
                     let compilationID = retained ? value["compilationJobID"] as? String : jobID
                     let terminal = ["succeeded", "failed", "cancelled"].contains(state)
+                    let issue = ((value["error"] as? [String: Any])?["xcodeCompatibility"] ?? value["xcodeCompatibility"])
+                        .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                        .flatMap { try? JSONDecoder().decode(CodeXcodeCompatibility.self, from: $0) }
                     let icon: CodeBuildIcon?
                     if value["platform"] as? String == "macOS" {
                         if terminal, let mac = targets.first(where: { $0.id == id })?.mac,
@@ -732,11 +793,14 @@ public actor OrbitHost {
                     } else { icon = nil }
                     guard !removingTargets.contains(id), let j = targets.firstIndex(where: { $0.id == id }), targets[j].jobID == jobID else { continue }
                     if let icon { applyTargetIcon(icon, at: j) }
+                    targets[j].xcodeCompatibility = issue
                     if terminal {
                         targets[j].jobID = nil
                         if state == "succeeded" { targets[j].lastSuccess = date; targets[j].failure = nil }
                         else { targets[j].failure = value["failureMessage"] as? String ?? (value["error"] as? [String: Any])?["recovery"] as? String ?? "The build did not finish. Check its job log." }
                     } else if retained && ["waitingForPhone", "unknownCompletion"].contains(state) {
+                        if let blocked = issue?.xcodeVersion, let current = CodeXcodeTools.selectedVersion(),
+                           CodeXcodeCompatibility.compareVersions(current, blocked) != .orderedDescending { continue }
                         var retry = CodeRequest(.overnightInstall); retry.jobID = jobID
                         _ = try await decoded(retry)
                     }

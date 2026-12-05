@@ -188,9 +188,9 @@ import OrbitCore
         guard let job = try await client.call(request).job else { throw CodeFailure("The Mac returned no build status.") }
         return job
     }
-    public func show(_ value: CodeJob, from controller: UIViewController, console: Bool = false, iconPNG: Data? = nil) {
+    public func show(_ value: CodeJob, from controller: UIViewController, console: Bool = false, iconPNG: Data? = nil, xcodeRecovery: ((UIViewController, CodeXcodeCompatibility) -> Void)? = nil) {
         observe(value)
-        controller.present(UINavigationController(rootViewController: CodeLogController(job: value, showConsole: console, monitor: self, iconPNG: iconPNG)), animated: true)
+        controller.present(UINavigationController(rootViewController: CodeLogController(job: value, showConsole: console, monitor: self, iconPNG: iconPNG, xcodeRecovery: xcodeRecovery)), animated: true)
     }
     private func publish() {
         NotificationCenter.default.post(name: Self.changed, object: self)

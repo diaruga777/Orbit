@@ -44,6 +44,7 @@ public struct CodeOvernightError: Codable, Equatable, Sendable {
     public var domain: String
     public var code: Int
     public var recovery: String
+    public var xcodeCompatibility: CodeXcodeCompatibility?
     public init(_ kind: Kind, stage: String, recovery: String, domain: String = "Orbit", code: Int = 0) {
         self.kind = kind; self.stage = stage; self.recovery = recovery; self.domain = domain; self.code = code
     }

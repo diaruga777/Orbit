@@ -250,7 +250,12 @@ public actor CodeJobs {
             if exit != 0 { completed.failureMessage = CodeBuildFailure.message(log: log) }
             if exit == 0, request.operation == .deploy { completed.log = "\nAvailable to the internal group after processing. Open TestFlight on your iPhone to install." }
         } catch is CancellationError { completed.state = .cancelled }
-        catch { completed.state = .failed; completed.failureMessage = error.localizedDescription; completed.log = "\n" + error.localizedDescription }
+        catch {
+            completed.state = .failed
+            completed.failureMessage = error.localizedDescription
+            completed.xcodeCompatibility = error as? CodeXcodeCompatibility
+            completed.log = "\n" + error.localizedDescription
+        }
         if jobs[job.id]?.state == .cancelled { completed.state = .cancelled }
         if let app = jobs[job.id]?.installation, app.bundleID == phoneBundleID {
             try? await CodeAppleEndpointContainer(root: root.appendingPathComponent("Receipts"), bundleID: app.bundleID).writeInstallation(app)

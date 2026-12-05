@@ -193,7 +193,7 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                     continue
                 }
                 let data: Data
-                do { data = try await OrbitRPC.exchange(payload, stream: stream, timeout: ["targets", "mac_update_status"].contains(method) ? 30 : 180) }
+                do { data = try await OrbitRPC.exchange(payload, stream: stream, timeout: ["targets", "mac_update_status", "xcode_update_status"].contains(method) ? 30 : 180) }
                 catch {
                     if logging { OrbitDiagnostics.shared.error("rpc", "exchange_failed", error, fields) }
                     // The Mac may have accepted a mutation. Never resend a build/save
@@ -219,7 +219,7 @@ final class OrbitPhoneConnection: @unchecked Sendable {
         if method == "code" {
             return ["open", "schemes", "apps", "devices", "branches", "job", "overnightCapabilities", "overnightStatus", "overnightDiagnostics", "endpointStatus"].contains(params["operation"] as? String ?? "")
         }
-        return ["mac_update_status", "targets", "status", "job", "devices", "connection_status", "browse", "widgets", "applets", "installed_apps", "projects_detect", "project_summaries", "project_preview", "project_apps", "repo_search", "repo_inspect", "artifact", "diagnostics_upload"].contains(method)
+        return ["mac_update_status", "xcode_update_status", "targets", "status", "job", "devices", "connection_status", "browse", "widgets", "applets", "installed_apps", "projects_detect", "project_summaries", "project_preview", "project_apps", "repo_search", "repo_inspect", "artifact", "diagnostics_upload"].contains(method)
     }
     private func routeKind(_ route: OrbitPeerAddress) -> String {
         switch route { case .dumbpipe: return "iroh"; case .relay: return "relay"; case .tcp: return "tcp"; case .tailscale: return "tailscale" }

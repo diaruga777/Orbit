@@ -144,10 +144,20 @@ Retry, and explains how to add apps when the catalog is empty. Tap the play
 button beside an app to build and install it in one press. Connect the phone to
 Wi-Fi first; Orbit checks before requesting a build and explains how to retry
 when the phone is on cellular alone. Expanded cards hold
-schedules, cancellation and console actions. If CoreDevice loses access after an
-iOS update, Orbit keeps the signed build and waits for the phone. Open the phone
-in a compatible Xcode, then use the same build job to finish installation. An interrupted build reply asks you
+schedules, cancellation and console actions. An interrupted build reply asks you
 to check Apps before retrying, since the Mac may already be building.
+
+When the target iOS version is too new for Xcode, Orbit shows **Xcode Update
+Needed** in the build and on the app card. On iPhone, tap **Update Xcode** and
+**Request Xcode Update**. Open **Apps** in Orbit Mac and choose **Install Xcode**.
+Orbit uses Homebrew and xcodes to install a compatible stable release when one
+is available for your Mac. Complete any Apple sign-in and administrator prompts
+on the Mac. You can follow download and installation progress on iPhone.
+
+If the Mac is low on space, free at least 45 GB and retry the update. Orbit
+keeps previous Xcode copies and checks the new Xcode before using it. Retry the
+build when Orbit says Xcode is ready. If an earlier install was interrupted
+after handoff, Orbit checks the retained revision on your device first.
 
 The Live Activity uses the Mac’s build and install status. When iOS pauses
 background updates, it asks you to open Orbit for the latest status. The Mac

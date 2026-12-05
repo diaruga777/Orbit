@@ -286,6 +286,15 @@ private struct OrbitToolInstallerView: View {
                     Button("Check Again", action: check)
                 }
             }
+            OrbitToolInstallerConsole(installer: installer)
+        }.onChange(of: installer.running) { if !installer.running { check() } }
+    }
+}
+
+
+struct OrbitToolInstallerConsole: View {
+    @ObservedObject var installer: OrbitToolInstaller
+    var body: some View {
             if !installer.output.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -301,6 +310,5 @@ private struct OrbitToolInstallerView: View {
                 }
                 Text("Leave blank to accept the default.").font(.caption).foregroundStyle(.secondary)
             }
-        }.onChange(of: installer.running) { if !installer.running { check() } }
     }
 }

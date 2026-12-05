@@ -85,6 +85,7 @@ public struct CodeJob: Codable, Equatable, Sendable {
     public var state: State
     public var log: String
     public var failureMessage: String?
+    public var xcodeCompatibility: CodeXcodeCompatibility?
     public var startedAt: Date
     public var progress: CodeJobProgress?
     public var installHandoff: CodeInstallHandoff?

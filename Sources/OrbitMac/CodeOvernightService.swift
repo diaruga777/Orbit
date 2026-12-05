@@ -172,7 +172,10 @@ public actor CodeOvernightService {
                 try Task.checkCancellation()
                 let build = try await builds.status(compilation.id)
                 if build.state != .running {
-                    guard build.state == .succeeded, let artifact = build.artifact else { throw CodeFailure(build.failureMessage ?? "The Mac couldn’t finish this build.") }
+                    guard build.state == .succeeded, let artifact = build.artifact else {
+                        if let issue = build.xcodeCompatibility { throw issue }
+                        throw CodeFailure(build.failureMessage ?? "The Mac couldn’t finish this build.")
+                    }
                     guard let current = store.jobs().first(where: { $0.id == id }), current.state != .cancelled else { return }
                     job = current; job.artifact = artifact; job.builtAt = artifact.createdAt; job.state = .waitingForPhone
                     job.revision += 1; try store.save(job)
@@ -185,6 +188,7 @@ public actor CodeOvernightService {
             guard var current = store.jobs().first(where: { $0.id == id }), current.state != .cancelled else { return }
             current.state = error is CancellationError ? .cancelled : .failed
             current.error = CodeOvernightError(error is CancellationError ? .cancelled : .build, stage: "build", recovery: error.localizedDescription)
+            current.error?.xcodeCompatibility = error as? CodeXcodeCompatibility
             current.revision += 1; try? store.save(current)
         }
     }

@@ -188,6 +188,9 @@ public enum CodeDeviceSupport {
             throw queryFailure(message, data: data, includeDetails: false)
         }
         guard status == 0, destinationIsEligible(output, deviceID: deviceID) else {
+            try? appendDiagnostics(data, to: diagnosticLog)
+            let diagnostic = output.components(separatedBy: .newlines).filter { $0.contains("id:" + deviceID + ",") }.joined(separator: "\n")
+            if let issue = await checkCompatibility(deviceID: deviceID, root: root, process: process, diagnostic: diagnostic) { throw issue }
             throw CodeFailure("This phone is not available for \(project.scheme). Connect it to your Mac by cable or on the same network and unlock it. In Xcode’s Devices and Simulators, check pairing, Developer Mode, iOS support and the scheme’s deployment target.")
         }
     }

@@ -6,7 +6,10 @@ extension CodeJobs {
         guard let options = request.deviceBuild else { throw CodeFailure("Choose a phone first.") }
         if options.installOnly != true {
             let phones = try await CodeDeviceSupport.devices(root: root)
-            guard phones.contains(where: { $0.id == options.deviceID }) else { throw CodeFailure("The selected phone is not connected. Connect it to your Mac by cable or on the same network, unlock it, then try again.") }
+            guard phones.contains(where: { $0.id == options.deviceID }) else {
+                if let issue = await CodeDeviceSupport.checkCompatibility(deviceID: options.deviceID, root: root, process: process) { throw issue }
+                throw CodeFailure("The selected phone is not connected. Connect it to your Mac by cable or on the same network, unlock it, then try again.")
+            }
         }
         stage(job.id, "Preparing build source…", from: 0.10, to: 0.15, seconds: 15)
         let checkout = try await CodeDeviceCheckout.create(project: project, branch: options.branch, root: root,
@@ -99,6 +102,14 @@ extension CodeJobs {
             }
         } catch {
             await checkout.remove(root: root)
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            if !(error is CodeXcodeCompatibility), options.installOnly != true {
+                let diagnostic = CodeBuildFailure.diagnostics(log: log)
+                if CodeDeviceSupport.reportsXcodeTooOld(diagnostic),
+                   let issue = await CodeDeviceSupport.checkCompatibility(deviceID: options.deviceID, root: root, process: process, diagnostic: diagnostic) {
+                    throw issue
+                }
+            }
             throw error
         }
         if checkout.revision != nil {

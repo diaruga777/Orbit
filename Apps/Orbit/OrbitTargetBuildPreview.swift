@@ -29,6 +29,12 @@ import OrbitTransport
         environment.builds.activated()
         let controller = OrbitTargetsController(rpc: { method, params in
             switch method {
+            case "xcode_update_request", "xcode_update_status":
+                if method == "xcode_update_request" {
+                    guard params["id"] as? String == "fixture" else { throw CodeFailure("Unexpected update target") }
+                    await fixture.requestXcodeUpdate()
+                }
+                return try JSONSerialization.jsonObject(with: JSONEncoder().encode(await fixture.xcodeUpdate()), options: [.fragmentsAllowed])
             case "mac_update":
                 await fixture.beginMacUpdate()
                 return await fixture.macStatus()
@@ -156,6 +162,21 @@ import OrbitTransport
                     "stage": done ? (failed ? "Fixture Mac signing failed." : "Orbit Mac is up to date.") : "Building committed source…",
                     "log": "Fixture Mac build output\n"]
         }
+        private static let xcodeIssue = CodeXcodeCompatibility(iOSVersion: "27.3", xcodeVersion: "27.2")
+        private var xcodeRequested: Date?
+        func requestXcodeUpdate() { xcodeRequested = Date() }
+        func xcodeUpdate() -> CodeXcodeUpdate? {
+            guard let xcodeRequested else { return nil }
+            var update = CodeXcodeUpdate(targetID: "fixture", issue: Self.xcodeIssue)
+            let elapsed = Date().timeIntervalSince(xcodeRequested)
+            if elapsed > 6 {
+                update.phase = .lowStorage
+                update.message = "Your Mac is low on space. Free at least 45 GB, then try again."
+            } else if elapsed > 1 {
+                update.phase = .downloading; update.message = "Downloading Xcode…"; update.downloadProgress = 0.42
+            }
+            return update
+        }
         private var networkChecks = 0
         private(set) var buildRequests = 0
         func wifiUnavailable() -> Bool { networkChecks += 1; return networkChecks <= 2 }
@@ -202,7 +223,10 @@ import OrbitTransport
             job.progress = CodeJobProgress(stage: operation, start: fraction, end: fraction, estimatedSeconds: 1, reportedFraction: fraction)
             job.progress?.completedTasks = Int(elapsed * 5); job.progress?.activeTasks = 2
             job.log = "Compile Feature.swift\nFixture build output\n"
-            if stopped { job.state = .cancelled }
+            if ProcessInfo.processInfo.arguments.contains("--target-xcode-incompatible") {
+                job.state = .failed; job.xcodeCompatibility = Self.xcodeIssue
+                job.failureMessage = Self.xcodeIssue.localizedDescription
+            } else if stopped { job.state = .cancelled }
             else if elapsed > (staged ? 23 : 18) {
                 if ProcessInfo.processInfo.arguments.contains("--target-build-failure") {
                     job.state = .failed; job.failureMessage = "Fixture compilation failed. Open the console for details."

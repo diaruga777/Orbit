@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import OrbitCore
 import OrbitRefresh
 import OrbitUI
@@ -186,7 +187,7 @@ import OrbitTransport
                 apps[index]["jobID"] = job.id
                 jobs[job.id] = job; monitor.accept(job)
                 monitor.show(job, from: self.expandedTarget ?? self,
-                             iconPNG: self.targetIconData(apps[index]))
+                             iconPNG: self.targetIconData(apps[index]), xcodeRecovery: self.xcodeRecoveryAction(targetID: id))
             } catch {
                 if origin == peerID() {
                     if error is OrbitInstallNetwork.WiFiRequired {
@@ -329,14 +330,20 @@ import OrbitTransport
         } else { status = activeJob ? "Checking build status…" : nil }
         cell.accessibilityHint = schedule + ". Tap for app options."
         cell.accessibilityValue = busy ? status : nil
+        let xcodeIssue = xcodeCompatibility(for: row, job: job)
         let failed = job?.state == .failed || failure?.isEmpty == false
         let includesLocalChanges = job?.state == .succeeded && job?.includesLocalChanges == true
-        cell.issue.isHidden = busy || !(failed || includesLocalChanges)
-        cell.issue.tintColor = failed ? .systemRed : .systemOrange
+        cell.issue.isHidden = xcodeIssue == nil && (busy || !(failed || includesLocalChanges))
+        cell.issue.tintColor = failed || xcodeIssue != nil ? .systemRed : .systemOrange
         cell.issue.accessibilityIdentifier = "OrbitTargetIssue:" + id
-        cell.issue.accessibilityLabel = (failed ? "Build issue for " : "Uncommitted changes included for ") + (row["name"] as? String ?? "app")
+        cell.issue.accessibilityLabel = xcodeIssue != nil ? "Xcode Update Needed" :
+            (failed ? "Build issue for " : "Uncommitted changes included for ") + (row["name"] as? String ?? "app")
         cell.issue.removeAction(identifiedBy: UIAction.Identifier("issue"), for: .touchUpInside)
-        cell.issue.addAction(UIAction(identifier: UIAction.Identifier("issue")) { [weak self] _ in self?.openTarget(id) }, for: .touchUpInside)
+        cell.issue.addAction(UIAction(identifier: UIAction.Identifier("issue")) { [weak self] _ in
+            guard let self else { return }
+            if let xcodeIssue { self.xcodeRecoveryAction(targetID: id)(self.expandedTarget ?? self, xcodeIssue) }
+            else { self.openTarget(id) }
+        }, for: .touchUpInside)
         if expandedTarget?.targetID == id {
             let text = status.flatMap { $0.isEmpty ? nil : $0 } ?? "No build issues."
             if expandedTarget?.message.text != text { expandedTarget?.message.text = text }
@@ -391,6 +398,29 @@ import OrbitTransport
             }])
         }
     }
+    private func xcodeCompatibility(for row: [String: Any], job: CodeJob?) -> CodeXcodeCompatibility? {
+        if let job { return job.xcodeCompatibility }
+        guard let value = row["xcodeCompatibility"], let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
+        return try? JSONDecoder().decode(CodeXcodeCompatibility.self, from: data)
+    }
+
+    private func xcodeRecoveryAction(targetID: String) -> (UIViewController, CodeXcodeCompatibility) -> Void {
+        { [weak self] presenter, issue in
+            guard let self else { return }
+            let origin = self.peerID()
+            let view = OrbitXcodeRecoverySheet(issue: issue) { [weak self] request in
+                guard let self, origin == self.peerID() else { throw CodeFailure("Your paired Mac changed. Return to Apps.") }
+                let value = try await self.rpc(request ? "xcode_update_request" : "xcode_update_status", request ? ["id": targetID] : [:])
+                guard origin == self.peerID() else { throw CancellationError() }
+                if value is NSNull { return nil }
+                let status = try JSONDecoder().decode(CodeXcodeUpdate.self, from: JSONSerialization.data(withJSONObject: value))
+                if status.phase.isWorking || status.phase == .awaitingMac { return status }
+                return status.targetID == targetID && status.issue == issue ? status : nil
+            }
+            presenter.present(UIHostingController(rootView: view), animated: true)
+        }
+    }
+
     private func openTarget(_ id: String) {
         guard expandedTarget == nil, let row = apps.first(where: { $0["id"] as? String == id }) else { return }
         let detail = OrbitTargetDetailController(targetID: id)
@@ -421,7 +451,10 @@ import OrbitTransport
                 guard let jobID = (row["jobID"] ?? row["lastJobID"]) as? String else { return }
                 Task { do {
                     let job = try await self.fetchJob(jobID)
-                    if let monitor = self.monitor { monitor.show(job, from: detail, console: true, iconPNG: self.targetIconData(row)) } else { self.show(job.log) }
+                    if let monitor = self.monitor {
+                        monitor.show(job, from: detail, console: true, iconPNG: self.targetIconData(row),
+                                     xcodeRecovery: self.xcodeRecoveryAction(targetID: id))
+                    } else { self.show(job.log) }
                 } catch { self.show(error.localizedDescription) } }
             case .cancel:
                 guard let jobID = row["jobID"] as? String else { return }

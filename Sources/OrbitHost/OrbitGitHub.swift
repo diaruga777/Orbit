@@ -3,11 +3,15 @@ import OrbitCore
 import OrbitMac
 
 public enum OrbitCommand {
-    public static func run(_ executable: String, _ arguments: [String], directory: URL? = nil) async throws -> Data {
+    public static func run(_ executable: String, _ arguments: [String], directory: URL? = nil, developerDirectory: String? = nil) async throws -> Data {
         try await Task.detached {
             let process = Process(); process.executableURL = URL(fileURLWithPath: executable); process.arguments = arguments
             process.currentDirectoryURL = directory
-            process.environment = try CodeXcodeTools.environment(for: executable)
+            if let developerDirectory {
+                process.environment = ProcessInfo.processInfo.environment.merging(["DEVELOPER_DIR": developerDirectory]) { _, selected in selected }
+            } else {
+                process.environment = try CodeXcodeTools.environment(for: executable)
+            }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-command-" + UUID().uuidString)
             FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
             let output = try FileHandle(forWritingTo: file); defer { try? output.close(); try? FileManager.default.removeItem(at: file) }

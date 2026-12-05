@@ -71,6 +71,7 @@ import UniformTypeIdentifiers
     @Published var hours = "144"
     @Published var personal = true
     let mcp = OrbitMCPService()
+    let xcodeRecovery = OrbitXcodeUpdateModel()
     var host: OrbitHost?
     var server: OrbitServer?
     init() {
@@ -105,6 +106,7 @@ import UniformTypeIdentifiers
         return response["result"] ?? NSNull()
     }
     func refresh() async {
+        if let host { await xcodeRecovery.refresh(host) }
         let revision = targetRevision
         do {
             let rows = try await rpc("targets") as? [[String: Any]] ?? []
@@ -129,6 +131,14 @@ import UniformTypeIdentifiers
         targetRevision += 1
         let keys = method == "target_icon_refresh" ? ["iconPNG"] : ["enabled", "intervalHours"]
         for key in keys { targets[index][key] = row[key] }
+    }
+    func requestXcodeUpdate(_ id: String) {
+        Task {
+            do {
+                _ = try await rpc("xcode_update_request", ["id": id])
+                if let host { await xcodeRecovery.refresh(host); xcodeRecovery.approve(host) }
+            } catch { status = error.localizedDescription }
+        }
     }
     func rebuildMac() {
         guard !startingMacUpdate else { return }

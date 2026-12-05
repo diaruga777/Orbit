@@ -5,12 +5,14 @@ import Foundation
 enum CodeBuildFailure {
     static let fallback = "The build stopped. See the Mac job log for details."
 
-    static func message(log: URL) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: log) else { return fallback }
+    static func message(log: URL) -> String { message(output: diagnostics(log: log)) }
+
+    static func diagnostics(log: URL) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: log) else { return "" }
         defer { try? handle.close() }
         // Account warnings appear near startup; signing errors appear near the
         // end. Read both with a fixed memory bound even for very large logs.
-        guard let size = try? handle.seekToEnd() else { return fallback }
+        guard let size = try? handle.seekToEnd() else { return "" }
         let limit: UInt64 = 64 * 1024
         try? handle.seek(toOffset: 0)
         var data = (try? handle.read(upToCount: Int(min(size, limit)))) ?? Data()
@@ -19,7 +21,7 @@ enum CodeBuildFailure {
             data.append(10)
             data.append((try? handle.read(upToCount: Int(limit))) ?? Data())
         }
-        return message(output: String(decoding: data, as: UTF8.self))
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func packageMessage(output: String) -> String? {

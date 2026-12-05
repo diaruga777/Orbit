@@ -30,6 +30,7 @@ public struct OrbitTarget: Codable, Identifiable, Sendable {
     public var lastJobID: String?
     public var jobID: String?
     public var failure: String?
+    public var xcodeCompatibility: CodeXcodeCompatibility?
     public init(id: String = UUID().uuidString, name: String, project: CodeProject, deviceID: String, branch: String = "main", intervalHours: Int = 144, enabled: Bool = false) {
         self.id = id; self.name = name; self.project = project; self.deviceID = deviceID; self.branch = branch
         self.intervalHours = intervalHours; self.enabled = enabled

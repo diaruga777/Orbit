@@ -137,32 +137,59 @@ public actor OrbitSetup {
         return result
     }
     public func recommendedXcode() async throws -> String {
+        try await recommendedXcodeRelease(for: nil).version
+    }
+
+    public func recommendedXcodeRelease(for issue: CodeXcodeCompatibility?) async throws -> XcodeRelease {
         let request = URLRequest(url: URL(string: "https://xcodereleases.com/data.json")!, timeoutInterval: 30)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 1024 * 1024 else {
             throw CodeFailure("Couldn’t check Xcode downloads. Try again in a moment.")
         }
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        return try Self.recommendedXcode(in: data, macOSVersion: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")
+        return try Self.recommendedXcodeRelease(in: data, macOSVersion: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)", for: issue)
     }
+
+    public struct XcodeRelease: Sendable {
+        public let version: String
+        public let build: String?
+    }
+
+    public nonisolated static func recommendedXcode(in data: Data, macOSVersion: String, for issue: CodeXcodeCompatibility? = nil) throws -> String {
+        try recommendedXcodeRelease(in: data, macOSVersion: macOSVersion, for: issue).version
+    }
+
     /// Uses the same public release metadata as xcodes; all remote version text
     /// is validated before becoming an installer argument. Betas are excluded.
-    public nonisolated static func recommendedXcode(in data: Data, macOSVersion: String) throws -> String {
+    private nonisolated static func recommendedXcodeRelease(in data: Data, macOSVersion: String, for issue: CodeXcodeCompatibility?) throws -> XcodeRelease {
         func numericVersion(_ value: String) -> Bool {
             let parts = value.split(separator: ".", omittingEmptySubsequences: false)
             return (2...3).contains(parts.count) && parts.allSatisfy { !$0.isEmpty && $0.count <= 3 && $0.allSatisfy { $0.isASCII && $0.isNumber } }
         }
         let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-        let versions = rows.compactMap { row -> String? in
+        let current = issue?.xcodeVersion
+        let requiredSDK = issue?.minimumSDK
+        let versions = rows.compactMap { row -> XcodeRelease? in
             guard let version = row["version"] as? [String: Any],
                   let release = version["release"] as? [String: Any], release["release"] as? Bool == true,
                   let number = version["number"] as? String, numericVersion(number),
                   let minimum = row["requires"] as? String, numericVersion(minimum),
-                  number.compare("26.2", options: .numeric) != .orderedAscending,
-                  minimum.compare(macOSVersion, options: .numeric) != .orderedDescending else { return nil }
-            return number
+                  CodeXcodeCompatibility.compareVersions(number, "26.2") != .orderedAscending,
+                  CodeXcodeCompatibility.compareVersions(minimum, macOSVersion) != .orderedDescending,
+                  current.map({ CodeXcodeCompatibility.compareVersions(number, $0) == .orderedDescending }) ?? true else { return nil }
+            if let requiredSDK {
+                let sdks = (row["sdks"] as? [String: Any])?["iOS"] as? [[String: Any]] ?? []
+                guard sdks.contains(where: { sdk in
+                    guard let number = sdk["number"] as? String, numericVersion(number) else { return false }
+                    return CodeXcodeCompatibility.compareVersions(number, requiredSDK) != .orderedAscending
+                }) else { return nil }
+            }
+            return XcodeRelease(version: number, build: version["build"] as? String)
         }
-        guard let version = versions.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else {
+        guard let version = versions.max(by: { CodeXcodeCompatibility.compareVersions($0.version, $1.version) == .orderedAscending }) else {
+            if issue != nil {
+                throw CodeFailure("No newer stable Xcode for this iOS version runs on this Mac. Check Apple’s Xcode downloads. You may need a macOS update or an Xcode beta.")
+            }
             throw CodeFailure("Update macOS to install the Xcode version Orbit needs, then try again.")
         }
         return version

@@ -7,6 +7,18 @@ import AppKit
 /// Resolve one full Xcode for discovery, signing checks and deployment without
 /// changing the user's system-wide command-line tools selection.
 public enum CodeXcodeTools {
+    private static let recoverySelectionKey = "Orbit.recoveryXcode"
+
+    public static func useRecoveredXcode(_ app: URL) {
+        UserDefaults.standard.set(app.path, forKey: recoverySelectionKey)
+    }
+
+    public static func selectedVersion() -> String? {
+        guard let directory = try? developerDirectory() else { return nil }
+        let app = URL(fileURLWithPath: directory).deletingLastPathComponent().deletingLastPathComponent()
+        return CodeXcodeCompatibility.version(in: Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+    }
+
     public static func developerDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> String {
         let selection = Process()
         let pipe = Pipe()
@@ -25,6 +37,10 @@ public enum CodeXcodeTools {
         #endif
         for directory in [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")] {
             candidates += ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path }.filter { Bundle(url: $0)?.bundleIdentifier == "com.apple.dt.Xcode" }
+        }
+        if let recovered = UserDefaults.standard.string(forKey: recoverySelectionKey),
+           let directory = try? resolve(explicit: recovered, selected: "", applications: []) {
+            return directory
         }
         return try resolve(explicit: environment["DEVELOPER_DIR"], selected: selected, applications: candidates)
     }

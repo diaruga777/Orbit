@@ -33,6 +33,7 @@ struct OrbitMacView: View {
                     HStack { Button("Connect a Phone", action: model.pair); Button("Copy Pairing Code") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(model.pairing, forType: .string) }.disabled(model.pairing.isEmpty) }
                     if !model.pairing.isEmpty { Text(model.pairing).font(.caption.monospaced()).textSelection(.enabled) }
                     OrbitMacUpdateView(model: model)
+                    if let host = model.host { OrbitXcodeUpdateView(model: model.xcodeRecovery, host: host) }
                     Text("Apps").font(.title2)
                     if !model.addedName.isEmpty {
                         HStack {
@@ -69,6 +70,9 @@ struct OrbitMacView: View {
                             HStack {
                                 Button(app["mac"] != nil ? "Build and Open" : "Build and Install") { Task { do { _ = try await model.rpc("build", ["id": app["id"] ?? ""]); await model.refresh() } catch { model.status = error.localizedDescription } } }
                                 if let id = app["id"] as? String {
+                                    if app["xcodeCompatibility"] != nil {
+                                        Button("Install Xcode") { model.requestXcodeUpdate(id) }
+                                    }
                                     Button("Settings") { appSettings = AppSettings(id: id) }
                                 }
                                 if let job = (app["jobID"] ?? app["lastJobID"]) as? String {

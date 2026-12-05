@@ -295,6 +295,24 @@ final class CodeEditorUITests: XCTestCase {
         }
     }
 
+    func testXcodeCompatibilityOffersMacUpdateAndReportsLowStorage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--target-build-preview", "--target-xcode-incompatible"]
+        app.launch()
+        let play = app.buttons["OrbitTargetPlay:fixture"]
+        XCTAssertTrue(play.waitForExistence(timeout: 15)); play.tap()
+        let update = app.buttons["Update Xcode"]
+        XCTAssertTrue(update.waitForExistence(timeout: 10)); update.tap()
+        let request = app.buttons["OrbitRequestXcodeUpdate"]
+        XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
+        XCTAssertTrue(app.staticTexts["Open Orbit Mac → Apps and choose Install Xcode."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Downloading Xcode…"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Your Mac is low on space. Free at least 45 GB, then try again."].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["OrbitRequestXcodeUpdate"].isEnabled)
+        attach("Xcode recovery · low storage", app)
+    }
+
     func testAppsBuildFailureIsVisibleAfterDismissingProgress() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -64,7 +64,17 @@ public struct CodeNativeInstaller: CodeArtifactInstalling {
                 error: CodeOvernightError(.cancelled, stage: handedOff ? "install" : "connection", recovery: handedOff ? "Installation was interrupted. Refresh its status before retrying." : "Installation cancelled."))
         } catch let error as NativeCommandError {
             let kind = Self.classify(error.document)
-            return Self.commandFailure(kind, stage: stage, domain: error.domain, code: error.code)
+            var result = Self.commandFailure(kind, stage: stage, domain: error.domain, code: error.code)
+            let assertion = error.domain == "com.apple.dt.CoreDeviceError" && error.code == 4016
+            if (assertion || CodeDeviceSupport.reportsXcodeTooOld(error.diagnostic) ||
+                error.diagnostic.localizedCaseInsensitiveContains("developer disk image")),
+               let issue = await CodeDeviceSupport.checkCompatibility(deviceID: artifact.target.deviceID, root: logs,
+                    process: process, diagnostic: error.diagnostic, allowMajorVersionEvidence: true) {
+                result.error?.xcodeCompatibility = issue
+                result.error?.recovery = issue.localizedDescription
+                if result.state == .waitingForPhone { result.state = .failed }
+            }
+            return result
         } catch {
             return CodeArtifactInstallResult(state: handedOff ? .unknownCompletion : .waitingForPhone,
                 error: CodeOvernightError(.unknown, stage: handedOff ? "readback" : "connection", recovery: "Couldn’t confirm the phone’s status. Check its connection and refresh."))
@@ -125,7 +135,8 @@ public struct CodeNativeInstaller: CodeArtifactInstalling {
         let document = (try? JSONSerialization.jsonObject(with: Data(contentsOf: json))) as? [String: Any] ?? [:]
         guard exit == 0, (document["info"] as? [String: Any])?["outcome"] as? String == "success" else {
             let error = document["error"] as? [String: Any] ?? [:]
-            throw NativeCommandError(document: document, domain: error["domain"] as? String ?? "CoreDevice", code: error["code"] as? Int ?? Int(exit))
+            throw NativeCommandError(document: document, domain: error["domain"] as? String ?? "CoreDevice", code: error["code"] as? Int ?? Int(exit),
+                                     diagnostic: String(describing: error) + "\n" + CodeBuildFailure.diagnostics(log: log))
         }
         return document
     }
@@ -178,4 +189,5 @@ private struct NativeCommandError: Error {
     var document: [String: Any]
     var domain: String
     var code: Int
+    var diagnostic: String
 }

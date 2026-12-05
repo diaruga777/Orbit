@@ -74,6 +74,30 @@ before success; a lost reopen readback stays uncertain. Failures and dead worker
 are retained for retry. Xcode's install-only action waits for Run to reopen the app.
 The state, pairing identities and installation journals are never recreated.
 
+## Xcode compatibility recovery
+
+OrbitMac recognizes explicit Xcode and CoreDevice device-OS support errors.
+For a CoreDevice usage assertion or developer disk image failure, it can also
+corroborate the error with the exact physical device’s OS major version and the
+selected Xcode’s iPhone SDK. A transport assertion or SDK minor difference on
+its own stays in the normal connection flow. Typed compatibility details travel
+with the existing build or retained install job. Install handoffs with uncertain
+completion still require revision readback.
+
+A paired phone can request recovery for a catalog job reporting the issue and
+read status on the existing authenticated control connection. Approval and PTY
+input stay in the Mac UI. The phone receives fixed phases, recovery messages,
+and a download fraction when xcodes reports one. While Orbit Mac is open, this
+status survives phone disconnects. The local installer transcript stays in
+memory on the Mac. A restarted Mac can accept a new request from the saved job.
+
+Orbit checks that the stable release runs on the Mac and supplies the required
+iPhone SDK. It checks free space and recognizes disk-full installer output.
+Before choosing the recovered Xcode for Orbit builds, it verifies the Apple
+signature, first-launch status and SDK. The Mac stores this tool choice in the
+app’s preferences. Orbit gates builds during installation and keeps previous
+Xcode copies, signing identities and retained build artifacts.
+
 ## Agent-assisted setup
 
 The source installer uses the canonical detached Mac build with `--agent-setup`. Its setup dialogs can run before Xcode or Orbit Mac exists. It reuses the checkout’s ignored identity, and creates one only for a fresh installation with an available development certificate. Generated phone libraries come from the detached build. The Mac updater pins the installed certificate and records the durable checkout for the agent launcher.

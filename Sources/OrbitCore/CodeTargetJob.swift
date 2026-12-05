@@ -35,6 +35,7 @@ extension CodeOvernightJob {
         job.appIcon = compilation?.appIcon
         job.startedAt = acceptedAt; job.builtAt = builtAt; job.log = log
         job.failureMessage = error?.recovery
+        job.xcodeCompatibility = error?.xcodeCompatibility ?? compilation?.xcodeCompatibility
         if let commit = artifact?.commit ?? compilation?.commitHash, !commit.isEmpty {
             job.commitHash = commit
             job.sourceBranch = compilation?.sourceBranch ?? target.branch

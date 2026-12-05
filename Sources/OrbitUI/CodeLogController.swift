@@ -17,12 +17,15 @@ import OrbitCore
     private weak var monitor: CodeBuildMonitor?
     private var job: CodeJob
     private var showConsole: Bool
+    private let xcodeRecovery: ((UIViewController, CodeXcodeCompatibility) -> Void)?
     var jobID: String { job.id }
 
-    init(job: CodeJob, showConsole: Bool = false, monitor: CodeBuildMonitor, iconPNG: Data? = nil) {
+    init(job: CodeJob, showConsole: Bool = false, monitor: CodeBuildMonitor, iconPNG: Data? = nil,
+         xcodeRecovery: ((UIViewController, CodeXcodeCompatibility) -> Void)? = nil) {
         self.monitor = monitor
         self.job = job
         self.showConsole = showConsole
+        self.xcodeRecovery = xcodeRecovery
         super.init(nibName: nil, bundle: nil)
         icon.setArtwork(iconPNG)
     }
@@ -195,6 +198,14 @@ import OrbitCore
         work.show(value.state == .running || value.state == .succeeded ? value.progressSummary : nil)
         notice.update(canSwitch: monitor?.canSwitchApps(for: value) ?? true, visible: value.state == .running, animated: animated)
 
+        if let issue = value.xcodeCompatibility, let xcodeRecovery {
+            if navigationItem.leftBarButtonItem == nil {
+                navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Update Xcode", primaryAction: UIAction { [weak self] _ in
+                    guard let self else { return }
+                    xcodeRecovery(self, issue)
+                })
+            }
+        } else { navigationItem.leftBarButtonItem = nil }
         var message = value.failureMessage
         switch value.state {
         case .running:
@@ -206,6 +217,7 @@ import OrbitCore
             if message == nil { message = "Your Mac couldn’t complete this job. Open the console for details." }
         case .cancelled: status.show("Build Cancelled")
         }
+        if value.xcodeCompatibility != nil { status.show("Xcode Update Needed") }
         detail.text = [source, message].compactMap { $0 }.joined(separator: "\n\n")
         detail.isHidden = detail.text?.isEmpty != false
     }
