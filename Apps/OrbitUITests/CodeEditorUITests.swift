@@ -308,7 +308,7 @@ final class CodeEditorUITests: XCTestCase {
         XCTAssertTrue(request.waitForExistence(timeout: 5)); request.tap()
         XCTAssertTrue(app.staticTexts["Open Orbit Mac → Apps and choose Install Xcode."].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Downloading Xcode…"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Your Mac is low on space. Free at least 45 GB, then try again."].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Your Mac ran out of space. Free up space, then try again."].waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["OrbitRequestXcodeUpdate"].isEnabled)
         attach("Xcode recovery · low storage", app)
     }

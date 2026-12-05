@@ -171,7 +171,7 @@ import OrbitTransport
             let elapsed = Date().timeIntervalSince(xcodeRequested)
             if elapsed > 6 {
                 update.phase = .lowStorage
-                update.message = "Your Mac is low on space. Free at least 45 GB, then try again."
+                update.message = "Your Mac ran out of space. Free up space, then try again."
             } else if elapsed > 1 {
                 update.phase = .downloading; update.message = "Downloading Xcode…"; update.downloadProgress = 0.42
             }

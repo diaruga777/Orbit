@@ -154,8 +154,8 @@ Orbit uses Homebrew and xcodes to install a compatible stable release when one
 is available for your Mac. Complete any Apple sign-in and administrator prompts
 on the Mac. You can follow download and installation progress on iPhone.
 
-If the Mac is low on space, free at least 45 GB and retry the update. Orbit
-keeps previous Xcode copies and checks the new Xcode before using it. Retry the
+If the download or installation runs out of space, free up space on your Mac
+and retry. Orbit keeps previous Xcode copies and checks the new Xcode before using it. Retry the
 build when Orbit says Xcode is ready. If an earlier install was interrupted
 after handoff, Orbit checks the retained revision on your device first.
 

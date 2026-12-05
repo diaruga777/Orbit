@@ -52,10 +52,6 @@ import OrbitMac
             if let app {
                 try await Self.verifySignature(app)
                 needsSetup = (try? await Self.checkFirstLaunch(app)) == nil
-            } else if !OrbitXcodeRecovery.hasInstallSpace() {
-                update.phase = .lowStorage; update.message = OrbitXcodeRecovery.storageMessage
-                await publish(update, to: host)
-                return
             }
             if needsSetup {
                 update.message = "Check Orbit on your Mac for sign-in or installation prompts."

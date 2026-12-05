@@ -92,7 +92,8 @@ status survives phone disconnects. The local installer transcript stays in
 memory on the Mac. A restarted Mac can accept a new request from the saved job.
 
 Orbit checks that the stable release runs on the Mac and supplies the required
-iPhone SDK. It checks free space and recognizes disk-full installer output.
+iPhone SDK. Orbit reports disk-full errors from the download or installer and
+lets the user retry after freeing space.
 Before choosing the recovered Xcode for Orbit builds, it verifies the Apple
 signature, first-launch status and SDK. The Mac stores this tool choice in the
 app’s preferences. Orbit gates builds during installation and keeps previous

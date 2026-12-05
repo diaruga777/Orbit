@@ -2,18 +2,7 @@ import Foundation
 import OrbitCore
 
 public enum OrbitXcodeRecovery {
-    // The archive and expanded app can coexist while xcodes is unpacking.
-    public static let minimumFreeBytes: Int64 = 45_000_000_000
-    public static let storageMessage = "Your Mac is low on space. Free at least 45 GB for the download and installation, then try again."
-
-    public static func hasInstallSpace() -> Bool {
-        let locations = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser,
-                         FileManager.default.temporaryDirectory]
-        return locations.allSatisfy { location in
-            let available = try? location.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
-            return available.map { Int64($0) >= minimumFreeBytes } ?? true
-        }
-    }
+    public static let storageMessage = "Your Mac ran out of space. Free up space, then try again."
 
     public static func ranOutOfSpace(_ text: String) -> Bool {
         let text = text.lowercased()
