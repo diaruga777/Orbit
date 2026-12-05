@@ -382,6 +382,55 @@ final class CodeEditorUITests: XCTestCase {
         XCTAssertEqual(age.frame.midY, play.frame.midY, accuracy: 2)
         attach("Two-column app tiles with build ages and icon fallbacks", app)
     }
+    func testAppsReorderModeMovesCardsAndPersistsAcrossRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let fixture = ["--target-icons-preview", "--target-reorder-fixture"]
+        app.launchArguments = fixture + ["--reset-target-order"]
+        app.launch()
+
+        let first = app.cells["OrbitTarget:preview"]
+        let second = app.cells["OrbitTarget:missing"]
+        let projectTab = app.tabBars.buttons["Project"]
+        let add = app.buttons["OrbitAddProject"]
+        let play = app.buttons["OrbitTargetPlay:preview"]
+        let done = app.buttons["OrbitFinishReordering"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(projectTab.isHittable)
+        XCTAssertTrue(add.isHittable)
+        XCTAssertLessThan(first.frame.minX, second.frame.minX)
+
+        first.press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["Settings"].exists)
+        app.buttons["Reorder"].tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(projectTab.isHittable)
+        XCTAssertFalse(add.exists)
+        XCTAssertFalse(play.exists)
+        first.tap()
+        XCTAssertTrue(done.isHittable)
+        XCTAssertFalse(app.buttons["Close app details"].exists)
+
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.4,
+            thenDragTo: second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        )
+        XCTAssertGreaterThan(first.frame.minX, second.frame.minX)
+        done.tap()
+        XCTAssertTrue(add.isHittable)
+        XCTAssertTrue(projectTab.isHittable)
+        XCTAssertTrue(play.exists)
+        XCTAssertGreaterThan(first.frame.minX, second.frame.minX)
+
+        app.terminate()
+        app.launchArguments = fixture + ["--target-reorder-new-app"]
+        app.launch()
+        let newApp = app.cells["OrbitTarget:new"]
+        XCTAssertTrue(newApp.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(first.frame.minX, second.frame.minX)
+        XCTAssertGreaterThan(newApp.frame.minY, first.frame.minY)
+    }
+
     func testTargetTilesKeepControlsWithLargestText() {
         continueAfterFailure = false
         let app = XCUIApplication()

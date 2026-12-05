@@ -466,6 +466,14 @@ preferring the scheme named after the app. UI-test aliases such as LunaMusicUI
 therefore stay out of the primary app menu while remaining selectable as a Build
 scheme in Advanced. Apps exposed only through a custom scheme remain available.
 
+## Apps card order
+
+The iOS Apps controller uses UIKit interactive collection-view movement. It
+pauses catalog refresh while reordering and saves target IDs in local preferences
+for the paired Mac. The same order applies to cached and live rows. Missing IDs
+are ignored and newly seen IDs follow existing cards in catalog order. VoiceOver
+offers Move Earlier and Move Later, and Reduce Motion turns off the wiggle.
+
 ## Apps build feedback and self-build identity
 
 The phone's editor/control `CodeClient` bridges its encoded request bytes to the

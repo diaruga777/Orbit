@@ -23,7 +23,22 @@ import OrbitTransport
     private var poll: Timer?
     private var refreshing = false
     private var listMessage: String? = "Loading apps…"
+    private let defaults: UserDefaults
     private let appsCache: OrbitPageCache
+    private var originalAppOrder: [String]?
+    private var isReordering: Bool { originalAppOrder != nil }
+    private var tabVisibility: (barHidden: Bool, sidebarHidden: Bool)?
+    private let pullToRefresh = UIRefreshControl()
+    private lazy var addProjectButton = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
+        self?.detectProjects()
+    })
+    private lazy var reorderGesture: UILongPressGestureRecognizer = {
+        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(moveApp(_:)))
+        gesture.minimumPressDuration = 0.2
+        gesture.isEnabled = false
+        return gesture
+    }()
+    private var movingApp = false
     private let macCache: OrbitPageCache
     private let projectsCache: OrbitPageCache
     private var catalogRevision = 0
@@ -38,6 +53,7 @@ import OrbitTransport
         self.init(rpc: { method, params in try await connection.rpc(method, params) }, monitor: monitor, peerID: { connection.peerID })
     }
     init(rpc: @escaping (String, [String: Any]) async throws -> Any, monitor: CodeBuildMonitor? = nil, peerID: @escaping () -> String = { "preview" }, refreshInterval: TimeInterval = 3, preparePhoneInstall: @escaping () async throws -> Void = { try await OrbitInstallNetwork.requireWiFi() }, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         appsCache = OrbitPageCache(key: "Orbit.appsSnapshot", defaults: defaults)
         macCache = OrbitPageCache(key: "Orbit.macSnapshot", defaults: defaults)
         projectsCache = OrbitPageCache(key: "Orbit.projectsSnapshot", defaults: defaults)
@@ -62,11 +78,20 @@ import OrbitTransport
                 await self.refreshTargets(showError: false)
             }
         }
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.detectProjects() })
-        navigationItem.rightBarButtonItem?.accessibilityIdentifier = "OrbitAddProject"
-        collectionView.refreshControl = UIRefreshControl(); collectionView.refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
+        addProjectButton.accessibilityIdentifier = "OrbitAddProject"
+        navigationItem.rightBarButtonItem = addProjectButton
+        pullToRefresh.addTarget(self, action: #selector(refresh), for: .valueChanged)
+        collectionView.refreshControl = pullToRefresh
+        installsStandardGestureForInteractiveMovement = false
+        collectionView.addGestureRecognizer(reorderGesture)
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); restoreCachedState(); refresh() }
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        finishReordering()
+    }
     @objc private func refresh() {
         OrbitDiagnostics.shared.record("action", "apps_refresh")
         Task { await refreshTargets(showError: true) }
@@ -74,6 +99,7 @@ import OrbitTransport
     private func restoreCachedState() {
         let origin = peerID()
         guard peer != origin else { return }
+        finishReordering()
         targetSettings?.dismiss(animated: false); targetSettings = nil
         expandedTarget?.dismiss(animated: false); expandedTarget = nil
         peer = origin; jobs = [:]; requestFailures = [:]; apps = []; macUpdate = [:]; removingTargets.removeAll()
@@ -82,7 +108,7 @@ import OrbitTransport
         if let data = appsCache.load(peer: origin),
            let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
            rows.allSatisfy({ $0["id"] is String && $0["name"] is String }) {
-            apps = rows; loaded = true; listMessage = nil
+            apps = orderedApps(rows, origin: origin); loaded = true; listMessage = nil
         }
         if let data = macCache.load(peer: origin), let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             macUpdate = value
@@ -96,11 +122,19 @@ import OrbitTransport
 
     private func refreshTargets(showError: Bool) async {
         restoreCachedState()
-        guard !refreshing else { return }
+        guard !refreshing, !isReordering else { return }
         refreshing = true
         if !loaded { listMessage = "Loading apps…" }
         updateListMessage()
-        defer { refreshing = false; collectionView.refreshControl?.endRefreshing(); updateListMessage(); collectionView.reloadData(); updateExpandedTarget() }
+        defer {
+            refreshing = false
+            pullToRefresh.endRefreshing()
+            if !isReordering {
+                updateListMessage()
+                collectionView.reloadData()
+                updateExpandedTarget()
+            }
+        }
         let origin = peerID(), revision = catalogRevision
         async let macStatus: Void = refreshMacStatus(origin: origin)
         do {
@@ -117,7 +151,7 @@ import OrbitTransport
                     jobs[id] = value; monitor?.observe(value)
                 } catch { OrbitDiagnostics.shared.error("apps", "job_failed", error, ["job": id]) }
             }
-            collectionView.reloadData()
+            if !isReordering { collectionView.reloadData() }
         } catch {
             guard origin == peerID(), revision == catalogRevision else { return }
             listMessage = error.localizedDescription
@@ -128,8 +162,19 @@ import OrbitTransport
     }
     private func updateCatalog(_ rows: [[String: Any]], origin: String) {
         if let data = try? JSONSerialization.data(withJSONObject: rows) { appsCache.save(data, peer: origin) }
-        apps = rows; loaded = true; listMessage = nil
+        apps = orderedApps(rows, origin: origin); loaded = true; listMessage = nil
         collectionView.reloadData(); updateListMessage()
+    }
+    private func appOrderKey(for origin: String) -> String { "Orbit.appsOrder." + origin }
+
+    private func orderedApps(_ rows: [[String: Any]], origin: String) -> [[String: Any]] {
+        guard let ids = defaults.stringArray(forKey: appOrderKey(for: origin)) else { return rows }
+        var positions: [String: Int] = [:]
+        for (index, id) in ids.enumerated() { positions[id] = index }
+        // Stable sorting keeps new app IDs in the order received from the Mac.
+        return rows.sorted {
+            (positions[$0["id"] as? String ?? ""] ?? Int.max) < (positions[$1["id"] as? String ?? ""] ?? Int.max)
+        }
     }
     private func refreshMacStatus(origin: String) async {
         do {
@@ -139,7 +184,7 @@ import OrbitTransport
             if origin == peerID() {
                 macUpdate = value
                 if let data = try? JSONSerialization.data(withJSONObject: value) { macCache.save(data, peer: origin) }
-                collectionView.reloadData()
+                if !isReordering { collectionView.reloadData() }
             }
         } catch {
             if origin == peerID(), macBusy { macUpdate["stage"] = "Reconnecting to Orbit Mac…" }
@@ -150,7 +195,7 @@ import OrbitTransport
     }
     @objc private func buildChanged() {
         if let job = monitor?.job { jobs[job.id] = job }
-        guard !searching else { return }
+        guard !searching, !isReordering else { return }
         for cell in collectionView.visibleCells {
             guard let index = collectionView.indexPath(for: cell), index.section == 1, apps.indices.contains(index.row) else { continue }
             configure(cell, row: apps[index.row])
@@ -200,6 +245,7 @@ import OrbitTransport
     }
     func updateSearchResults(for searchController: UISearchController) {
         searchTask?.cancel()
+        guard !isReordering else { return }
         let query = searchController.searchBar.text ?? ""
         updateListMessage()
         guard !query.isEmpty else { repositories = []; collectionView.reloadData(); return }
@@ -264,6 +310,9 @@ import OrbitTransport
         content.secondaryTextProperties.numberOfLines = 0
         content.textProperties.numberOfLines = 0
         cell.accessories = []; cell.accessibilityIdentifier = nil
+        cell.isUserInteractionEnabled = !isReordering
+        cell.accessibilityElementsHidden = isReordering
+        cell.contentView.alpha = isReordering ? 0.45 : 1
         if !searching, indexPath.section == 0 {
             content.text = macBusy ? "Updating Orbit Mac…" : "Rebuild Orbit Mac"
             content.secondaryText = macUpdate["failure"] as? String ?? macUpdate["stage"] as? String ?? "Update Orbit Mac from Xcode once to enable this."
@@ -285,11 +334,16 @@ import OrbitTransport
         return cell
     }
     private func rebuildMac() {
-        guard !macBusy else { return }
+        guard !macBusy, !isReordering else { return }
         let origin = peerID()
         startingMacUpdate = true; collectionView.reloadData()
         Task {
-            defer { if origin == peerID() { startingMacUpdate = false; collectionView.reloadData() } }
+            defer {
+                if origin == peerID() {
+                    startingMacUpdate = false
+                    if !isReordering { collectionView.reloadData() }
+                }
+            }
             do {
                 let result = try await rpc("mac_update", [:]) as? [String: Any] ?? [:]
                 if origin == peerID() { macUpdate = result }
@@ -301,8 +355,24 @@ import OrbitTransport
     private func configure(_ cell: UICollectionViewCell, row: [String: Any]) {
         guard let cell = cell as? OrbitTargetCell else { return }
         configure(cell.card, row: row)
-        cell.accessibilityIdentifier = "OrbitTarget:" + (row["id"] as? String ?? "")
-        cell.accessibilityHint = "Tap for app options."
+        let id = row["id"] as? String ?? ""
+        cell.accessibilityIdentifier = "OrbitTarget:" + id
+        cell.accessibilityHint = isReordering ? "Drag to move this app." : "Tap for app options."
+        if isReordering {
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = cell.card.name.text
+            cell.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: "Move Earlier") { [weak self] _ in self?.moveApp(id, by: -1) ?? false },
+                UIAccessibilityCustomAction(name: "Move Later") { [weak self] _ in self?.moveApp(id, by: 1) ?? false }
+            ]
+        } else {
+            cell.isAccessibilityElement = false
+            cell.accessibilityLabel = nil
+            cell.accessibilityCustomActions = nil
+        }
+        cell.card.play.isHidden = isReordering
+        cell.card.issue.isHidden = isReordering || cell.card.issue.isHidden
+        cell.setWiggling(isReordering)
     }
     private func configure(_ cell: OrbitTargetCard, row: [String: Any]) {
         let id = row["id"] as? String ?? ""
@@ -367,6 +437,7 @@ import OrbitTransport
     }
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
+        guard !isReordering else { return }
         if !searching, indexPath.section == 0 {
             let alert = UIAlertController(title: "Orbit Mac Update", message: macUpdate["log"] as? String ?? macUpdate["stage"] as? String, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Done", style: .cancel)); present(alert, animated: true)
@@ -389,14 +460,104 @@ import OrbitTransport
     }
     override func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,
                                  point: CGPoint) -> UIContextMenuConfiguration? {
-        guard !searching, indexPath.section == 1, apps.indices.contains(indexPath.item),
+        guard !searching, !isReordering, indexPath.section == 1, apps.indices.contains(indexPath.item),
               let id = apps[indexPath.item]["id"] as? String else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+            var actions = [UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
                 guard let self else { return }
                 self.openTargetSettings(id, from: self)
-            }])
+            }]
+            if let self, self.apps.count > 1, !self.checkingNetwork, self.removingTargets.isEmpty {
+                actions.append(UIAction(title: "Reorder", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in
+                    self?.beginReordering()
+                })
+            }
+            return UIMenu(children: actions)
         }
+    }
+
+    private func beginReordering() {
+        guard !isReordering, !search.isActive, apps.count > 1, peer == peerID(),
+              !checkingNetwork, removingTargets.isEmpty else { return }
+        originalAppOrder = apps.compactMap { $0["id"] as? String }
+        catalogRevision += 1 // Discard in-flight catalog replies while UIKit is moving cells.
+        navigationItem.searchController = nil
+        let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+            self?.finishReordering()
+        })
+        done.accessibilityIdentifier = "OrbitFinishReordering"
+        navigationItem.rightBarButtonItem = done
+        collectionView.refreshControl = nil
+        reorderGesture.isEnabled = true
+        if let tabs = tabBarController {
+            tabVisibility = (tabs.isTabBarHidden, tabs.sidebar.isHidden)
+            tabs.sidebar.isHidden = true
+            tabs.setTabBarHidden(true, animated: true)
+        }
+        collectionView.reloadData()
+    }
+
+    private func finishReordering() {
+        guard let originalAppOrder else { return }
+        reorderGesture.isEnabled = false
+        let ids = apps.compactMap { $0["id"] as? String }
+        if ids != originalAppOrder { defaults.set(ids, forKey: appOrderKey(for: peer)) }
+        self.originalAppOrder = nil
+        navigationItem.searchController = search
+        navigationItem.rightBarButtonItem = addProjectButton
+        collectionView.refreshControl = pullToRefresh
+        if let tabs = tabBarController, let tabVisibility {
+            tabs.sidebar.isHidden = tabVisibility.sidebarHidden
+            tabs.setTabBarHidden(tabVisibility.barHidden, animated: true)
+        }
+        tabVisibility = nil
+        collectionView.reloadData()
+    }
+
+    @objc private func moveApp(_ gesture: UILongPressGestureRecognizer) {
+        let location = gesture.location(in: collectionView)
+        switch gesture.state {
+        case .began:
+            guard let index = collectionView.indexPathForItem(at: location) else { return }
+            movingApp = collectionView.beginInteractiveMovementForItem(at: index)
+        case .changed where movingApp:
+            collectionView.updateInteractiveMovementTargetPosition(location)
+        case .ended where movingApp:
+            collectionView.endInteractiveMovement()
+            movingApp = false
+        case .cancelled, .failed:
+            if movingApp { collectionView.cancelInteractiveMovement() }
+            movingApp = false
+        default: break
+        }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool {
+        isReordering && indexPath.section == 1 && apps.indices.contains(indexPath.item)
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, targetIndexPathForMoveOfItemFromOriginalIndexPath originalIndexPath: IndexPath,
+                                 atCurrentIndexPath currentIndexPath: IndexPath, toProposedIndexPath proposedIndexPath: IndexPath) -> IndexPath {
+        self.collectionView(collectionView, canMoveItemAt: proposedIndexPath) ? proposedIndexPath : currentIndexPath
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, moveItemAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        let app = apps.remove(at: sourceIndexPath.item)
+        apps.insert(app, at: destinationIndexPath.item)
+    }
+
+    private func moveApp(_ id: String, by offset: Int) -> Bool {
+        guard isReordering, !movingApp, let index = apps.firstIndex(where: { $0["id"] as? String == id }),
+              apps.indices.contains(index + offset) else { return false }
+        let source = IndexPath(item: index, section: 1)
+        let destination = IndexPath(item: index + offset, section: 1)
+        self.collectionView(collectionView, moveItemAt: source, to: destination)
+        collectionView.moveItem(at: source, to: destination)
+        return true
+    }
+
+    @objc private func reduceMotionChanged() {
+        for case let cell as OrbitTargetCell in collectionView.visibleCells { cell.setWiggling(isReordering) }
     }
     private func xcodeCompatibility(for row: [String: Any], job: CodeJob?) -> CodeXcodeCompatibility? {
         if let job { return job.xcodeCompatibility }
@@ -861,6 +1022,20 @@ import OrbitTransport
         card.frame = contentView.bounds
     }
     required init?(coder: NSCoder) { fatalError("init(coder:)") }
+
+    func setWiggling(_ enabled: Bool) {
+        let key = "reorderWiggle"
+        guard enabled, !UIAccessibility.isReduceMotionEnabled else {
+            card.layer.removeAnimation(forKey: key)
+            return
+        }
+        guard card.layer.animation(forKey: key) == nil else { return }
+        let wiggle = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        wiggle.values = [0, -0.022, 0, 0.022, 0]
+        wiggle.duration = Double.random(in: 0.25...0.32)
+        wiggle.repeatCount = .infinity
+        card.layer.add(wiggle, forKey: key)
+    }
 }
 
 @MainActor private final class OrbitTargetsHeader: UICollectionReusableView {

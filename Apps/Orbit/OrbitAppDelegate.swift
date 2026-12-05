@@ -82,12 +82,36 @@ import OrbitWire
                 UIImage(systemName: "moon.fill")?.withTintColor(.white, renderingMode: .alwaysOriginal)
                     .draw(in: CGRect(x: 32, y: 32, width: 68, height: 68))
             }.pngData()!.base64EncodedString()
-            let controller = OrbitTargetsController(rpc: { _, _ in
-                [["id": "preview", "name": "Luna", "iconPNG": icon, "lastSuccess": Date().addingTimeInterval(-14 * 3600).timeIntervalSinceReferenceDate],
-                 ["id": "missing", "name": "No Icon", "lastSuccess": Date().addingTimeInterval(-2 * 86400).timeIntervalSinceReferenceDate],
-                 ["id": "invalid", "name": "Invalid Icon", "iconPNG": "invalid"]]
-            })
-            window.rootViewController = UINavigationController(rootViewController: controller)
+            let arguments = ProcessInfo.processInfo.arguments
+            let reorderFixture = arguments.contains("--target-reorder-fixture")
+            let suite = "Orbit.target-reorder-fixture"
+            let defaults = reorderFixture ? UserDefaults(suiteName: suite)! : .standard
+            if reorderFixture, arguments.contains("--reset-target-order") {
+                defaults.removePersistentDomain(forName: suite)
+            }
+            let controller = OrbitTargetsController(rpc: { method, _ in
+                if method == "mac_update_status" { return ["available": true] }
+                var rows: [[String: Any]] = [
+                    ["id": "preview", "name": "Luna", "iconPNG": icon, "lastSuccess": Date().addingTimeInterval(-14 * 3600).timeIntervalSinceReferenceDate],
+                    ["id": "missing", "name": "No Icon", "lastSuccess": Date().addingTimeInterval(-2 * 86400).timeIntervalSinceReferenceDate],
+                    ["id": "invalid", "name": "Invalid Icon", "iconPNG": "invalid"]
+                ]
+                if reorderFixture, arguments.contains("--target-reorder-new-app") {
+                    rows.insert(["id": "new", "name": "New App"], at: 0)
+                }
+                return rows
+            }, defaults: defaults)
+            let navigation = UINavigationController(rootViewController: controller)
+            if reorderFixture {
+                let project = UIViewController()
+                project.tabBarItem = UITabBarItem(title: "Project", image: UIImage(systemName: "curlybraces"), tag: 0)
+                navigation.tabBarItem = UITabBarItem(title: "Apps", image: UIImage(systemName: "apps.iphone"), tag: 2)
+                let tabs = OrbitMainTabController(destinations: [project, navigation])
+                tabs.destinationIndex = 1
+                window.rootViewController = tabs
+            } else {
+                window.rootViewController = navigation
+            }
             window.makeKeyAndVisible(); return
         }
         if ProcessInfo.processInfo.arguments.contains("--open-expiry-notification") {

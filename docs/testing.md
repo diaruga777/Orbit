@@ -1190,6 +1190,14 @@ legacy catalog backfill, manual icon refresh after restart, wire encoding and
 retention of the last thumbnail when artwork is missing. Mac catalog lookups never invoke iOS scheme discovery.
 
 
+## Apps card reordering
+
+`CodeEditorUITests.testAppsReorderModeMovesCardsAndPersistsAcrossRelaunch`
+uses a synthetic Mac catalog in Simulator. It opens Reorder from the long-press
+menu, checks that tabs and app actions are unavailable while editing, drags a
+card into a new position, and verifies that Done restores controls. Relaunch
+loads the saved order and places a newly discovered app after the ordered cards.
+
 ## Fixed Apps cards and expansion (2026-11-03)
 
 The grid keeps absolute 160 × 220-point cards across status changes, large text,

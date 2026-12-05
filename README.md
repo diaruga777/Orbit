@@ -130,6 +130,10 @@ build schedule or tap **Refresh Icon**. Orbit also updates the card icon during
 each build using artwork for the selected scheme. On Mac, open **Settings** on
 the app’s row.
 
+On iPhone or iPad, press and hold an app card and choose **Reorder**. Drag
+the wiggling cards into place, then tap **Done** in the top right to save.
+The order is saved on that device, and new apps appear after the ordered cards.
+
 Tap **+** to see projects from your Mac. Previously found projects appear
 while Orbit looks for new ones. Rows show the app name and icon when available,
 with the full project path underneath. Tap a project to read its schemes. Choose
