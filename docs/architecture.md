@@ -277,7 +277,7 @@ default, using the existing generic-iOS compilation path and native install
 without `devicectl device process launch`. Opting in restores Build & Run and its
 device-specific destination. Accepted work belongs to the Mac and continues if
 phone monitoring disconnects. Orbit reports the Mac’s status in a local Live
-Activity and uses UIKit background time for monitoring and self-update
+Activity and uses iOS background time for monitoring and self-update
 acknowledgement.
 
 Profile refresh is scoped to the selected automatic-signing team, bundle identifier and phone. Only cache entries expiring before the requested lifetime are moved aside, with a recovery journal. Xcode does the actual provisioning. The built app and extensions are checked before deployment. Credentials remain in Apple's existing tools.
@@ -491,11 +491,19 @@ prevents duplicate activities across catalog polls, foreground transitions and
 relaunch. Orbit resumes a surviving activity by matching the saved active job.
 Switching Macs removes activities for the previous connection.
 
-A short UIKit lease keeps status polling alive when Orbit leaves the foreground.
-When iOS suspends Orbit, ActivityKit marks the last snapshot stale and prompts
-the user to open Orbit. A foreground status check can update that same activity
-with the final result. Only a confirmed Mac result displays success, failure
-or cancellation. The Mac owns the job and install stream throughout.
+An install started on iPhone requests an iOS continued-processing task in the
+foreground before sending the build request. The task keeps polling after the
+short UIKit lease expires and reports observed progress to iOS. iOS may show
+its own background task status alongside Orbit’s Live Activity. Cancelling the
+system task stops that background allowance. The Mac owns the job and install
+stream throughout.
+
+Only a confirmed Mac result displays success, failure or cancellation. Orbit
+delivers the final content to ActivityKit before releasing its background
+execution time. ActivityKit removes the finished content from the Lock Screen
+after two minutes. If iOS declines the continued task or suspends Orbit,
+ActivityKit marks the last snapshot stale and prompts the user to open Orbit.
+A foreground status check can update that same activity with the final result.
 
 The progress sheet uses a centered two-line navigation heading with the action
 above the app name. The app icon, progress bar and operation stay in place as the

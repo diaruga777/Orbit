@@ -163,10 +163,12 @@ and retry. Orbit keeps previous Xcode copies and checks the new Xcode before usi
 build when Orbit says Xcode is ready. If an earlier install was interrupted
 after handoff, Orbit checks the retained revision on your device first.
 
-The Live Activity uses the Mac’s build and install status. When iOS pauses
-background updates, it asks you to open Orbit for the latest status. The Mac
-keeps working, and Orbit checks the result when you return. The Apps grid and
-progress sheet both show the app icon filling from bottom to top as it builds,
+The Live Activity uses the Mac’s build and install status. Orbit keeps checking
+installs you start on iPhone while iOS allows it to run in the background.
+When the Mac confirms the install, the activity shows **Installed on your phone**
+and clears from the Lock Screen after two minutes. If iOS pauses background
+updates, the Mac keeps working and Orbit checks the result when you return.
+The Apps grid and progress sheet both show the app icon filling from bottom to top as it builds,
 then show circular progress during installation. The sheet also tells you when
 you can switch apps.
 

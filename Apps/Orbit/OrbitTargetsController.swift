@@ -221,7 +221,9 @@ import OrbitTransport
                 if row["mac"] == nil { try await preparePhoneInstall() }
                 guard origin == peerID(), UIApplication.shared.applicationState == .active, !removingTargets.contains(id),
                       apps.contains(where: { $0["id"] as? String == id }) else { return }
-                try monitor.begin(title: (row["mac"] == nil ? "Build & Install · " : "Build on Mac · ") + (row["name"] as? String ?? "App"))
+                let phoneInstall = row["mac"] == nil
+                let title = (phoneInstall ? "Build & Install · " : "Build on Mac · ") + (row["name"] as? String ?? "App")
+                try monitor.begin(title: title, phoneInstall: phoneInstall)
                 requestFailures[id] = nil
                 began = true; starting = id; buildChanged()
                 let result = try await rpc("build", ["id": id, "monitorBundleID": Bundle.main.bundleIdentifier ?? ""])

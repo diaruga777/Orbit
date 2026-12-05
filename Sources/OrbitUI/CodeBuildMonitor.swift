@@ -19,6 +19,7 @@ import OrbitCore
     private var activityProgress = CodeBuildActivityProgress()
     private var hasConfirmedStatus = false
     private let activity: any CodeBuildActivityReporting
+    private let background: any CodeBuildBackgroundMonitoring
     private let isActive: @MainActor () -> Bool
     private var title = "Build"
     private var disconnected = false
@@ -54,9 +55,10 @@ import OrbitCore
         return "You can leave Orbit. Come back to check progress."
     }
 
-    init(client: CodeClient, defaults: UserDefaults, peerID: @escaping () -> String, status: ((String) async throws -> CodeJob)? = nil, activity: (any CodeBuildActivityReporting)? = nil, isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }, pollAutomatically: Bool = true) {
+    init(client: CodeClient, defaults: UserDefaults, peerID: @escaping () -> String, status: ((String) async throws -> CodeJob)? = nil, activity: (any CodeBuildActivityReporting)? = nil, background: (any CodeBuildBackgroundMonitoring)? = nil, isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }, pollAutomatically: Bool = true) {
         self.status = status; self.client = client; self.defaults = defaults; self.peerID = peerID
         self.activity = activity ?? CodeBuildLiveActivity(); self.isActive = isActive
+        self.background = background ?? CodeBuildBackgroundMonitor()
         NotificationCenter.default.addObserver(self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(leavingForeground), name: UIApplication.willResignActiveNotification, object: nil)
         if pollAutomatically { timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -65,7 +67,7 @@ import OrbitCore
     }
     deinit { timer?.invalidate() }
 
-    public func begin(title: String) throws {
+    public func begin(title: String, phoneInstall: Bool = false) throws {
         guard !isStarting, job?.state != .running else { throw CodeFailure("A build is already running. Wait for it or cancel it first.") }
         self.title = title; peer = peerID(); job = nil; isStarting = true
         activityProgress = CodeBuildActivityProgress(); hasConfirmedStatus = false
@@ -74,12 +76,16 @@ import OrbitCore
         lease = UIApplication.shared.beginBackgroundTask(withName: "Start remote build") { [weak self] in
             self?.endLease()
         }
+        if phoneInstall, isActive() { background.start(title: title) }
         publish()
     }
     public func endStarting(peer origin: String) {
         guard peer == origin else { return }
         isStarting = false; endLease()
-        if job == nil { becameIdle?() }
+        if job == nil {
+            background.finish(success: false, after: nil)
+            becameIdle?()
+        }
         publish()
     }
     public func accept(_ received: CodeJob) {
@@ -110,7 +116,8 @@ import OrbitCore
             }
         case .succeeded:
             phase = .succeeded
-            let result = value.title.hasPrefix("Build & Install · ") ? "Installed on your phone" : "Build completed"
+            let installed = value.title.hasPrefix("Build & Install · ") || value.title.hasPrefix("Build & Run · ")
+            let result = installed ? "Installed on your phone" : "Build completed"
             stage = value.includesLocalChanges == true ? result + "\nIncludes uncommitted changes." : result
         case .failed: phase = .failed; stage = "Build failed"
         case .cancelled: phase = .cancelled; stage = "Build cancelled"
@@ -133,7 +140,10 @@ import OrbitCore
         guard let job else { return nil }
         let start = phase == .running && isActive() && defaults.string(forKey: activityKey) != job.id
         if start { defaults.set(job.id, forKey: activityKey) }
-        return activity.report(.init(phase: phase, stage: stage, progress: fraction), jobID: job.id, title: title, start: start)
+        let units = activityProgress.units(for: job)
+        background.update(stage: stage, completed: units.completed, total: units.total)
+        let state = CodeBuildActivityAttributes.ContentState(phase: phase, stage: stage, progress: fraction)
+        return activity.report(state, jobID: job.id, title: title, start: start)
     }
     @objc func leavingForeground() {
         guard monitoringLease == .invalid, peer == peerID(), job?.shouldMonitorInBackground == true, !didHandOff else { return }
@@ -150,6 +160,7 @@ import OrbitCore
         endMonitoringLease()
         let origin = peerID()
         if peer != origin {
+            background.finish(success: false, after: nil)
             job = nil; isStarting = false; endLease(); peer = origin
             activity.removeActivities(except: defaults.string(forKey: activeJobKey))
         }
@@ -166,7 +177,7 @@ import OrbitCore
     }
     private func tick() async {
         guard peer == peerID(), let job, job.state == .running, !polling,
-              isActive() || monitoringLease != .invalid || acknowledgingInstall else { return }
+              isActive() || background.isRunning || monitoringLease != .invalid || acknowledgingInstall else { return }
         polling = true
         defer { polling = false }
         let origin = peer
@@ -251,6 +262,7 @@ import OrbitCore
     }
     private func complete(after delivery: Task<Void, Never>?) {
         let activeKey = activeJobKey, handoffKey = handoffKey, id = job?.id
+        background.finish(success: job?.state == .succeeded, after: delivery)
         if let delivery {
             Task {
                 // If iOS suspends this app before the activity ends, a later
@@ -283,15 +295,15 @@ struct CodeBuildActivityProgress {
     }
 
     func fraction(for job: CodeJob) -> Double {
-        if job.state == .succeeded { return 1 }
         let units = units(for: job)
         return Double(units.completed) / Double(units.total)
     }
 
-    private func units(for job: CodeJob) -> (completed: Int64, total: Int64) {
+    func units(for job: CodeJob) -> (completed: Int64, total: Int64) {
         let active = min(limit, max(0, job.progress?.activeTasks ?? 0))
         let completed = Int64(1 + completedCommands + (job.builtAt == nil ? 0 : 1))
-        return (completed, completed + Int64(active) + 1)
+        let total = completed + Int64(active) + 1
+        return (job.state == .succeeded ? total : completed, total)
     }
 }
 #endif

@@ -294,7 +294,7 @@ import OrbitCore
             do {
                 try await environment.preparePhoneInstall()
                 guard peer == environment.peerID(), UIApplication.shared.applicationState == .active else { return }
-                try environment.builds.begin(title: title)
+                try environment.builds.begin(title: title, phoneInstall: true)
                 began = true; starting = app.key; reload()
                 guard let phones = try await environment.client.call(CodeRequest(.devices)).devices else { throw CodeFailure("Update Orbit Mac to use phone builds.") }
                 guard peer == environment.peerID() else { return }

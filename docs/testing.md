@@ -1135,10 +1135,17 @@ xcodebuild test -project Orbit.xcodeproj -scheme OrbitMonitor \
   -only-testing:OrbitMonitorTests
 ```
 
-Physical acceptance checks leaving Orbit during installation, the ActivityKit
-stale status after iOS suspends polling, restoring the confirmed result on
-return, and native installation/readback. Repeat with an Orbit self-build to
-check the handoff. Test Lock Screen and Dynamic Island delivery on the phone.
+The background install regression expires the short UIKit window while
+continued processing remains available. It verifies that the monitor polls to
+confirmed success and keeps the background task open until ActivityKit delivery
+finishes.
+
+For physical acceptance, start an install from iPhone and leave Orbit during
+installation. Check that it completes in the background, that the Lock Screen
+shows the confirmed install, and that the finished activity clears after two
+minutes. Check Dynamic Island delivery, the stale status if iOS suspends polling,
+and recovery when Orbit opens again. Repeat with an Orbit self-build to check
+the handoff and native installed-revision readback.
 
 Build-activity verification (2026-11-03): bootstrap generated native dependencies
 in committed detached source. All 243 Swift checks completed without failures

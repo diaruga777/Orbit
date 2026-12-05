@@ -104,6 +104,50 @@ import OrbitCore
         }
     }
 
+    func testInstallFinishesAfterShortBackgroundWindowExpires() async throws {
+        let activity = BuildActivity(), background = BuildBackgroundMonitor()
+        let reported = expectation(description: "Confirmed install is sent to the Live Activity")
+        let delivered = expectation(description: "Background monitoring ends after ActivityKit delivery")
+        var active = true
+        var install = CodeJob(id: "reader", title: "Build & Install · Reader")
+        install.builtAt = Date()
+        install.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.8, end: 0.93, estimatedSeconds: 40)
+        let monitor = CodeBuildMonitor(client: CodeClient { _ in throw CodeFailure("No transport in this test") },
+            defaults: defaults, peerID: { "mac" }, status: { _ in install }, activity: activity,
+            background: background, isActive: { active })
+
+        try monitor.begin(title: install.title, phoneInstall: true)
+        monitor.accept(install)
+        monitor.endStarting(peer: "mac")
+        monitor.leavingForeground()
+        active = false
+        monitor.monitoringExpired()
+        XCTAssertTrue(background.isRunning)
+        XCTAssertEqual(background.stage, "Installing on your phone…")
+
+        var completeDelivery: CheckedContinuation<Void, Never>?
+        activity.delivery = {
+            await withCheckedContinuation { continuation in
+                completeDelivery = continuation
+                reported.fulfill()
+            }
+        }
+        background.onFinish = { success in
+            XCTAssertTrue(success)
+            delivered.fulfill()
+        }
+        install.state = .succeeded
+        await fulfillment(of: [reported], timeout: 5)
+        XCTAssertEqual(activity.state?.phase, .succeeded)
+        XCTAssertEqual(activity.state?.stage, "Installed on your phone")
+        XCTAssertEqual(activity.state?.progress, 1)
+        XCTAssertEqual(defaults.string(forKey: "Code.activeJob.mac"), install.id)
+        XCTAssertTrue(background.isRunning)
+        completeDelivery?.resume()
+        await fulfillment(of: [delivered], timeout: 5)
+        XCTAssertFalse(background.isRunning)
+    }
+
     func testReconnectUpdatesActivityWithoutFailingTheJob() async {
         let activity = BuildActivity()
         let paused = expectation(description: "Connection status is reported")
@@ -249,11 +293,28 @@ import OrbitCore
         if start { starts.append(jobID) }
         self.state = state
         onReport?(state)
-        guard state.phase == .handoff, let delivery else { return nil }
+        guard state.phase != .running, let delivery else { return nil }
         return Task { await delivery() }
     }
 
     func removeActivities(except jobID: String?) {
         kept = jobID
+    }
+}
+
+@MainActor private final class BuildBackgroundMonitor: CodeBuildBackgroundMonitoring {
+    private(set) var isRunning = false
+    private(set) var stage = ""
+    var onFinish: ((Bool) -> Void)?
+
+    func start(title: String) { isRunning = true }
+    func update(stage: String, completed: Int64, total: Int64) { self.stage = stage }
+    func finish(success: Bool, after delivery: Task<Void, Never>?) {
+        guard isRunning else { return }
+        Task {
+            await delivery?.value
+            isRunning = false
+            onFinish?(success)
+        }
     }
 }
