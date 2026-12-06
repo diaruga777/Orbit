@@ -17,7 +17,16 @@ public struct CodeInstallRoute: Sendable {
 }
 public struct CodeReverseInstaller: CodeArtifactInstalling {
     private let configuration: CodeReverseInstallerConfiguration
-    public init(configuration: CodeReverseInstallerConfiguration) { self.configuration = configuration }
+    private let phoneInstaller: CodePhoneSignedBuildInstaller?
+    public init(configuration: CodeReverseInstallerConfiguration) {
+        self.configuration = configuration
+        phoneInstaller = nil
+    }
+    init(configuration: CodeReverseInstallerConfiguration, root: URL) {
+        self.configuration = configuration
+        phoneInstaller = CodePhoneSignedBuildInstaller(hub: configuration.hub, artifacts: root.appendingPathComponent("Jobs/Artifacts"),
+            exportRoot: root.appendingPathComponent("Overnight/SignedBuilds"))
+    }
     public func install(_ artifact: CodeBuildArtifact, app: URL, process: CodeProcess) async -> CodeArtifactInstallResult {
         await install(artifact, app: app, process: process, recordRoute: { _ in })
     }
@@ -39,6 +48,9 @@ public struct CodeReverseInstaller: CodeArtifactInstalling {
         catch {
             return CodeArtifactInstallResult(state: .waitingForPhone, error: CodeOvernightError(.transport, stage: "proxy.readiness",
                 recovery: "The build is saved. Open Orbit on your iPhone and check the Apple connection in More → Remote builds."))
+        }
+        if readiness.signedBuild == true, let phoneInstaller {
+            return await phoneInstaller.install(artifact, readiness: readiness, recordRoute: recordRoute)
         }
         var started = false
         do {
@@ -119,11 +131,20 @@ public struct CodeReverseInstaller: CodeArtifactInstalling {
 public struct CodeFallbackInstaller: CodeArtifactInstalling {
     public var native: any CodeArtifactInstalling
     public var remote: any CodeArtifactInstalling
-    public init(native: any CodeArtifactInstalling, remote: any CodeArtifactInstalling) { self.native = native; self.remote = remote }
+    private let prefersRemote: @Sendable (CodeBuildArtifact) async -> Bool
+    public init(native: any CodeArtifactInstalling, remote: any CodeArtifactInstalling,
+                prefersRemote: @escaping @Sendable (CodeBuildArtifact) async -> Bool = { _ in false }) {
+        self.native = native
+        self.remote = remote
+        self.prefersRemote = prefersRemote
+    }
     public func install(_ artifact: CodeBuildArtifact, app: URL, process: CodeProcess) async -> CodeArtifactInstallResult {
         await install(artifact, app: app, process: process, recordRoute: { _ in })
     }
     public func install(_ artifact: CodeBuildArtifact, app: URL, process: CodeProcess, recordRoute: @escaping @Sendable (CodeInstallRoute) async throws -> Void) async -> CodeArtifactInstallResult {
+        if await prefersRemote(artifact) {
+            return await remote.install(artifact, app: app, process: process, recordRoute: recordRoute)
+        }
         let first = await native.install(artifact, app: app, process: process, recordRoute: recordRoute)
         guard first.state == .waitingForPhone, first.error?.kind == .transport, !Task.isCancelled else { return first }
         let fallback = await remote.install(artifact, app: app, process: process, recordRoute: recordRoute)

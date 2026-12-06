@@ -77,7 +77,7 @@ public struct OrbitLocalAppleRoute: Equatable, Sendable {
     }
 
     public func open(_ service: CodeAppleStreamService, port: UInt16) async throws -> any CodeDeviceFlowSocket {
-        guard service.permits(port: port) else { throw CodeFailure("Unexpected Apple service port.") }
+        guard service != .signedBuild, service.permits(port: port) else { throw CodeFailure("Unexpected Apple service port.") }
         return try await connect(port: port, timeout: 4)
     }
 
@@ -86,6 +86,24 @@ public struct OrbitLocalAppleRoute: Equatable, Sendable {
             throw CodeFailure("The phone’s Apple install route changed.")
         }
         return try await OrbitDeviceSocket.connect(host: address.host, port: port, timeout: timeout)
+    }
+
+    public static func ownsWiFiAddress(_ socketAddress: Data) -> Bool {
+        guard (MemoryLayout<sockaddr_in>.size...MemoryLayout<sockaddr_in6>.size).contains(socketAddress.count) else { return false }
+        return socketAddress.withUnsafeBytes { bytes in
+            var storage = sockaddr_storage()
+            withUnsafeMutableBytes(of: &storage) { $0[0..<bytes.count].copyBytes(from: bytes) }
+            return withUnsafePointer(to: &storage) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    guard getnameinfo(address, socklen_t(socketAddress.count), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else {
+                        return false
+                    }
+                    let name = String(cString: host).split(separator: "%").first
+                    return candidates(addresses: addresses()).contains { $0.address.host.split(separator: "%").first == name }
+                }
+            }
+        }
     }
 
     fileprivate static func addresses() -> [Address] {

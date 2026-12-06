@@ -1318,3 +1318,36 @@ If the phone only exposes CoreDevice, confirm that Orbit keeps the same job
 and artifact IDs and then completes over the independent Xcode connection.
 Also check that disconnecting after handoff leaves the install unconfirmed
 until readback and that an Orbit self-update waits for native Apple access.
+
+## Opt-in Apple Remote Pairing installation
+
+`CodeReverseFlowTests.testSignedBuildFlowsThroughEnrolledPhoneAndRequiresExactAppleReadback`
+runs the production Mac exporter, enrolled reverse stream and iPhone archive
+receiver over a local direct Iroh connection against an inert app and synthetic
+Apple result. It checks that a
+signed-build lease cannot open raw Lockdown, that the archive reaches the
+proper endpoint and that a mismatched installed build remains unconfirmed.
+`CodePhoneSignedBuildTests` checks the streamed archive digest and confirms
+that corrupt bytes cannot trigger an install.
+
+Build the optional project on Simulator with:
+
+```sh
+xcodegen generate --spec project.remote-install.yml
+xcodebuild -project OrbitRemoteInstall.xcodeproj -scheme Orbit \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/OrbitRemoteInstallDerivedData build
+```
+
+Physical acceptance requires an iOS 27+ iPhone, authorized Network Extensions
+profiles for the opt-in app and extension, and the user completing Developer
+Mode trust and the Apple VPN approval. Install that Orbit variant through
+Xcode, pair the Orbit clients on the same network and use **Authorize This
+Phone**. In **More → Remote builds → Pair Apple Installation**, follow the
+native Apple pairing prompt and enter the PIN. Use **Check Installation**,
+then move the phone to different Wi-Fi. Turn off any external VPN, leave Orbit
+open and choose Play on an ordinary iOS target. Verify the Mac retained and
+signed the build, the phone installed it, and the Mac job shows the same
+bundle/version/build. Exercise interruption during delivery and after handoff.
+Verify exact revision recovery and repeat after a reboot that changes the
+Apple listener port. Simulator outputs and Apple protocol fixtures establish
+neither signing eligibility nor physical acceptance.

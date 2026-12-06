@@ -2,9 +2,14 @@ import Foundation
 
 public enum CodeAppleStreamService: String, Codable, Sendable {
     case lockdown, afc
+    case signedBuild = "signed-build"
     case installation = "installation-proxy"
     public func permits(port: UInt16) -> Bool {
-        port > 0 && (self == .lockdown ? port == 62078 : port != 62078)
+        switch self {
+        case .lockdown: return port == 62078
+        case .afc, .installation: return port > 0 && port != 62078
+        case .signedBuild: return port == 0
+        }
     }
 }
 public struct CodeReverseControl: Codable, Sendable {
@@ -13,6 +18,7 @@ public struct CodeReverseControl: Codable, Sendable {
     public var generation = ""
     public var token = ""
     public var signature = Data()
+    public var signedBuild: Bool?
     public var sequence: UInt64 = 0
     public var provider: CodeInstallProvider = .local
     public init() {}
@@ -24,7 +30,9 @@ public struct CodeReverseReadiness: Codable, Equatable, Sendable {
     public var deviceID: String
     public var generation: String
     public var provider: CodeInstallProvider
-    public init(id: String, token: String, bindingID: String, deviceID: String, generation: String, provider: CodeInstallProvider) {
+    public var signedBuild: Bool?
+    public init(id: String, token: String, bindingID: String, deviceID: String, generation: String, provider: CodeInstallProvider, signedBuild: Bool? = nil) {
+        self.signedBuild = signedBuild
         self.id = id; self.token = token; self.bindingID = bindingID; self.deviceID = deviceID; self.generation = generation; self.provider = provider
     }
 }
@@ -59,6 +67,7 @@ public struct CodeReverseChallenge: Codable, Sendable {
     public var nonce = UUID().uuidString + UUID().uuidString
     public var service: CodeAppleStreamService?
     public var port: UInt16?
+    public var signedBuild: Bool?
     public init(purpose: String, id: String, accountPeerID: String, bindingID: String, deviceID: String, generation: String,
                 service: CodeAppleStreamService? = nil, port: UInt16? = nil) {
         self.purpose = purpose; self.id = id; self.accountPeerID = accountPeerID; self.bindingID = bindingID

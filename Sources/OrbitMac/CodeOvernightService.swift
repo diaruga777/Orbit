@@ -26,7 +26,13 @@ public actor CodeOvernightService {
         let native = CodeNativeInstaller(logs: root.appendingPathComponent("Overnight"), record: { try? journal.event($0) })
         proxyAvailable = remote?.available == true
         if let installer { self.installer = installer }
-        else if let remote, remote.available { self.installer = CodeFallbackInstaller(native: native, remote: CodeReverseInstaller(configuration: remote)) }
+        else if let remote, remote.available {
+            self.installer = CodeFallbackInstaller(native: native, remote: CodeReverseInstaller(configuration: remote, root: root),
+                prefersRemote: { artifact in
+                    guard artifact.bundleID != remote.forwarderBundleID else { return false }
+                    return (try? await remote.hub.readiness(deviceID: artifact.target.deviceID))?.signedBuild == true
+                })
+        }
         else { self.installer = native }
     }
     public func diagnostics() throws -> [String: Data] {

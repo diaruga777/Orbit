@@ -22,6 +22,19 @@ final class CodeFallbackInstallerTests: XCTestCase {
             XCTAssertEqual(native.calls, 1); XCTAssertEqual(remote.calls, expected, "\(state)/\(kind)")
         }
     }
+    func testPreferredPhoneInstallDoesNotWaitForNativeDeviceServices() async {
+        let target = CodeOvernightTarget(peerID: "mac", deviceID: "phone", project: CodeProject(path: "/tmp/fixture.xcodeproj", scheme: "Fixture"),
+            branch: "main", generation: "g")
+        let artifact = CodeBuildArtifact(id: UUID().uuidString, jobID: "job", target: target, bundleID: "fixture",
+            version: "1", build: "2", commit: "c", digest: "d", signingAuthority: "fixture", byteCount: 1)
+        let native = Installer(.failed, .unsupported), remote = Installer(.succeeded)
+        let installer = CodeFallbackInstaller(native: native, remote: remote, prefersRemote: { $0.target.deviceID == "phone" })
+        let result = await installer.install(artifact, app: URL(fileURLWithPath: "/tmp/fixture.app"), process: CodeProcess())
+        XCTAssertEqual(result.state, .succeeded)
+        XCTAssertEqual(native.calls, 0)
+        XCTAssertEqual(remote.calls, 1)
+    }
+
     func testRemoteReadbackAndDefinitiveErrorsPreserveUnknownCompletion() {
         func reply(_ handedOff: Bool, _ definitive: Bool, _ kind: String) -> CodeArtifactInstallResult {
             CodeReverseInstaller.result(CodeReverseInstaller.Reply(confirmed: false, handedOff: handedOff, definitiveFailure: definitive, stage: "install", kind: kind, error: nil), description: "fixture")

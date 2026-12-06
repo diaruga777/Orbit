@@ -151,6 +151,18 @@ when the phone is on cellular alone. Expanded cards hold
 schedules, cancellation and console actions. An interrupted build reply asks you
 to check Apps before retrying, since the Mac may already be building.
 
+For installations across separate networks on iOS 27+, an opt-in Orbit
+build includes its own local Apple connection. Generate it with
+`xcodegen generate --spec project.remote-install.yml` and install the
+`Orbit` scheme from `OrbitRemoteInstall.xcodeproj` using Xcode. This
+variant requires a team that can provision Apple Network Extensions for
+Orbit and its extension. While Xcode can still reach the phone, pair Orbit,
+choose **Authorize This Phone**, then use **More → Remote builds → Pair Apple
+Installation** to complete Apple's one-time pairing prompts. Keep Orbit
+open for the first install. The Mac still builds and signs the app. The
+phone installs the retained revision through Apple and Orbit checks the result
+before marking the job complete. See the [physical checks](docs/testing.md#opt-in-apple-remote-pairing-installation).
+
 When the target iOS version is too new for Xcode, Orbit shows **Xcode Update
 Needed** in the build and on the app card. On iPhone, tap **Update Xcode** and
 **Request Xcode Update**. Open **Apps** in Orbit Mac and choose **Install Xcode**.

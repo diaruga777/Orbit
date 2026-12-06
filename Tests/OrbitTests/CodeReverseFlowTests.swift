@@ -1,6 +1,8 @@
 import XCTest
 import CryptoKit
+import IrohLib
 import Darwin
+import OrbitRefresh
 @testable import OrbitCore
 @testable import OrbitMac
 @testable import OrbitTransport
@@ -17,16 +19,16 @@ final class CodeReverseFlowTests: XCTestCase {
     private func sign(_ data: Data, key: P256.Signing.PrivateKey) throws -> Data {
         try key.signature(for: Data("orbit-install-endpoint-v1\u{0}".utf8) + data).derRepresentation
     }
-    private func ready(_ hub: CodeReverseFlowHub, key: P256.Signing.PrivateKey, binding: CodeEndpointBinding, generation: String = "g", provider: CodeInstallProvider = .local) async throws -> CodeReverseReadiness {
-        var control = CodeReverseControl(); control.bindingID = binding.id; control.generation = generation; control.provider = provider
+    private func ready(_ hub: CodeReverseFlowHub, key: P256.Signing.PrivateKey, binding: CodeEndpointBinding, generation: String = "g", provider: CodeInstallProvider = .local, signedBuild: Bool? = nil) async throws -> CodeReverseReadiness {
+        var control = CodeReverseControl(); control.bindingID = binding.id; control.generation = generation; control.provider = provider; control.signedBuild = signedBuild
         let bytes = try await hub.begin(control, peer: "account")
         control.sessionID = try JSONDecoder().decode(CodeReverseChallenge.self, from: bytes).id; control.signature = try sign(bytes, key: key)
         return try await hub.finish(control, peer: "account")
     }
-    private func demand(_ hub: CodeReverseFlowHub, ready: CodeReverseReadiness) async throws -> CodeReverseFlowDemand {
+    private func demand(_ hub: CodeReverseFlowHub, ready: CodeReverseReadiness, firstSequence: UInt64 = 1, attempts: UInt64 = 100) async throws -> CodeReverseFlowDemand {
         var control = CodeReverseControl(); control.sessionID = ready.id; control.token = ready.token; control.generation = ready.generation
-        for i in 1...100 {
-            control.sequence = UInt64(i)
+        for i in firstSequence..<(firstSequence + attempts) {
+            control.sequence = i
             if let flow = try await hub.poll(control, peer: "account").first { return flow }
             try await Task.sleep(for: .milliseconds(1))
         }
@@ -58,6 +60,78 @@ final class CodeReverseFlowTests: XCTestCase {
         let replay = ReverseTestStream.pair()
         do { try await hub.accept(proof, stream: replay.0, peer: "account"); XCTFail("replayed physical proof") } catch {}
         replay.0.close(); replay.1.close()
+    }
+    func testSignedBuildFlowsThroughEnrolledPhoneAndRequiresExactAppleReadback() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let artifacts = try CodeArtifactStore(root: root.appendingPathComponent("Artifacts"))
+        let artifactID = UUID().uuidString
+        let app = try artifacts.appURL(artifactID)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try Data("synthetic app".utf8).write(to: app.appendingPathComponent("fixture"))
+        let (digest, size) = try CodeArtifactStore.digest(app)
+        let (hub, key, binding) = fixture()
+        let project = CodeProject(path: "/fixture/App.xcodeproj", scheme: "Fixture")
+        let target = CodeOvernightTarget(peerID: "account", deviceID: binding.deviceID, project: project, branch: "main", generation: "g")
+        let artifact = CodeBuildArtifact(id: artifactID, jobID: UUID().uuidString, target: target,
+            bundleID: "org.fixture.app", version: "1.0", build: "42", commit: "", digest: digest, signingAuthority: "", byteCount: size)
+        let ready = try await ready(hub, key: key, binding: binding, provider: .dumbpipe, signedBuild: true)
+        do {
+            _ = try await hub.open(readiness: ready, service: .lockdown, port: 62078)
+            XCTFail("A signed-build lease cannot open a legacy Apple socket.")
+        } catch {}
+        let installer = CodePhoneSignedBuildInstaller(hub: hub, artifacts: artifacts.root, exportRoot: root.appendingPathComponent("Export"))
+        let options = EndpointOptions(preset: presetMinimal(), alpns: [OrbitDumbpipe.alpn])
+        let macEndpoint = try await Endpoint.bind(options: options)
+        let phoneEndpoint = try await Endpoint.bind(options: options)
+        defer {
+            Task { try? await phoneEndpoint.close(); try? await macEndpoint.close() }
+        }
+        for returnedBuild in ["42", "41"] {
+            let recorded = expectation(description: "Recorded route before handoff")
+            let pending = Task {
+                await installer.install(artifact, readiness: ready, recordRoute: { route in
+                    XCTAssertEqual(route.sessionID, ready.id)
+                    recorded.fulfill()
+                })
+            }
+            defer { pending.cancel() }
+            let flow = try await demand(hub, ready: ready, firstSequence: returnedBuild == "42" ? 1 : 5001, attempts: 5000)
+            XCTAssertEqual(flow.service, .signedBuild)
+            XCTAssertEqual(flow.port, 0)
+            let accepting = Task {
+                let candidate = await macEndpoint.acceptNext()
+                let inbound = try await XCTUnwrap(candidate).accept().connect()
+                let mac = OrbitInstallStream(authenticatedStream: OrbitIrohStream(connection: inbound, stream: try await inbound.acceptBi()))
+                let frame = try await CodeInstallFrame.read(from: mac)
+                let proof = try JSONDecoder().decode(CodeReverseStreamProof.self, from: frame.payload)
+                try await hub.accept(proof, stream: mac, peer: "account")
+            }
+            defer { accepting.cancel() }
+            let outbound = try await phoneEndpoint.connect(addr: macEndpoint.addr(), alpn: OrbitDumbpipe.alpn)
+            let phone = OrbitInstallStream(authenticatedStream: OrbitIrohStream(connection: outbound, stream: try await outbound.openBi()))
+            defer { phone.close() }
+            let serving = Task {
+                try await CodeReversePhoneFlow.serve(demand: flow, readiness: ready, accountPeerID: "account", macPeerID: "mac",
+                    identityKey: key.publicKey.x963Representation, sign: { try self.sign($0, key: key) }, stream: phone,
+                    available: {}, openEndpoint: { _, _ in
+                        try CodePhoneSignedBuildSocket(root: root.appendingPathComponent("Receive")) { offer, archive in
+                            XCTAssertEqual(offer.artifactID, artifactID)
+                            XCTAssertGreaterThan((try? Data(contentsOf: archive).count) ?? 0, Int(size))
+                            return CodeSignedBuildReply(.installed, revision: [
+                                "CFBundleIdentifier": artifact.bundleID, "CFBundleShortVersionString": artifact.version,
+                                "CFBundleVersion": returnedBuild,
+                            ])
+                        }
+                    })
+            }
+            defer { serving.cancel() }
+            try await accepting.value
+            let result = await pending.value
+            XCTAssertEqual(result.state, returnedBuild == "42" ? .succeeded : .unknownCompletion)
+            try await serving.value
+            await fulfillment(of: [recorded], timeout: 1)
+        }
     }
     func testEndpointOpeningDoesNotShareTheGrantDeadline() async throws {
         let (hub, key, binding) = fixture()

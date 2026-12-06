@@ -12,3 +12,9 @@ __pycache__/
 *.pyc
 
 Vendor/DeviceGateway/IDevice.xcframework/
+
+/OrbitRemoteInstall.xcodeproj/
+/Apps/Orbit/OrbitRemoteInstall.entitlements
+/Apps/OrbitLocalTunnel/Info.plist
+/Apps/OrbitLocalTunnel/OrbitLocalTunnel.entitlements
+/Apps/Orbit/Info.RemoteInstall.plist

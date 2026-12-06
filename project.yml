@@ -21,7 +21,9 @@ targets:
   Orbit:
     type: application
     platform: iOS
-    sources: [Apps/Orbit]
+    sources:
+      - path: Apps/Orbit
+        excludes: [Info.plist, Info.RemoteInstall.plist]
     info:
       path: Apps/Orbit/Info.plist
       properties:

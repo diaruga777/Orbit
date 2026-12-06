@@ -28,7 +28,9 @@ public actor CodeReverseFlowHub {
         guard version == revision, !control.generation.isEmpty, control.generation.count <= 128,
               [.local, .tailscale, .syncthing, .dumbpipe].contains(control.provider), challenges.count < 8 else { throw CodeFailure("Phone readiness is unavailable or changed.") }
         let id = UUID().uuidString
-        let bytes = try JSONEncoder().encode(CodeReverseChallenge(purpose: "readiness", id: id, accountPeerID: peer, bindingID: binding.id, deviceID: binding.deviceID, generation: control.generation))
+        var challenge = CodeReverseChallenge(purpose: "readiness", id: id, accountPeerID: peer, bindingID: binding.id, deviceID: binding.deviceID, generation: control.generation)
+        challenge.signedBuild = control.signedBuild
+        let bytes = try JSONEncoder().encode(challenge)
         challenges[id] = PendingReady(binding: binding, peer: peer, generation: control.generation, provider: control.provider, bytes: bytes, deadline: uptime() + 30)
         return bytes
     }
@@ -41,8 +43,9 @@ public actor CodeReverseFlowHub {
         challenges.removeValue(forKey: control.sessionID)
         for (id, session) in sessions where session.value.bindingID == binding.id { stop(id) }
         guard sessions.count < 4 else { throw CodeFailure("Too many phones are ready to install.") }
+        let challenge = try JSONDecoder().decode(CodeReverseChallenge.self, from: pending.bytes)
         let value = CodeReverseReadiness(id: control.sessionID, token: UUID().uuidString + UUID().uuidString,
-            bindingID: binding.id, deviceID: binding.deviceID, generation: pending.generation, provider: pending.provider)
+            bindingID: binding.id, deviceID: binding.deviceID, generation: pending.generation, provider: pending.provider, signedBuild: challenge.signedBuild)
         sessions[value.id] = Ready(value: value, peer: peer, deadline: uptime() + 60, hardDeadline: uptime() + 900)
         record(CodeOvernightDiagnosticEvent(stage: "proxy.ready", correlationID: value.id, outcome: value.provider.rawValue))
         return value
@@ -76,7 +79,7 @@ public actor CodeReverseFlowHub {
     /// RPC that accepts a service name/port and opens a socket for its caller.
     public func open(readiness: CodeReverseReadiness, service: CodeAppleStreamService, port: UInt16) async throws -> any CodeDeviceFlowSocket {
         expire()
-        guard service.permits(port: port), let session = sessions[readiness.id], session.value == readiness,
+        guard (service == .signedBuild) == (readiness.signedBuild == true), service.permits(port: port), let session = sessions[readiness.id], session.value == readiness,
               flows.count < 8, session.active.count + flows.values.filter({ $0.demand.sessionID == readiness.id }).count < 8 else { throw CodeFailure("Apple service forwarding is unavailable.") }
         let id = UUID().uuidString
         let bytes = try JSONEncoder().encode(CodeReverseChallenge(purpose: "apple-flow", id: id, accountPeerID: session.peer,

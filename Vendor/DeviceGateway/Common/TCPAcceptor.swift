@@ -54,9 +54,21 @@ public final class TCPAcceptor {
         self.port = UInt16(bigEndian: addr.sin_port)
     }
 
-    public func accept() throws -> Int32 {
+    public func accept(waitSeconds: Int? = nil) throws -> Int32 {
+        if let waitSeconds {
+            guard (1...120).contains(waitSeconds) else { throw POSIXError(.EINVAL) }
+            var descriptor = pollfd(fd: serverFd, events: Int16(POLLIN), revents: 0)
+            let result = poll(&descriptor, 1, Int32(waitSeconds * 1000))
+            guard result > 0 else { throw POSIXError(result == 0 ? .ETIMEDOUT : (POSIXErrorCode(rawValue: errno) ?? .EIO)) }
+        }
         let fd = Darwin.accept(serverFd, nil, nil)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        if let waitSeconds {
+            var timeout = timeval(tv_sec: waitSeconds, tv_usec: 0)
+            let length = socklen_t(MemoryLayout<timeval>.size)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, length)
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, length)
+        }
         return fd
     }
 

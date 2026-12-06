@@ -86,6 +86,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
 
     public override func cleanup() {
         debugLog("[IdeviceGateway] cleanup() called")
+        invalidateConnection()
         if let pairingFile = self.pairingFile {
             verboseLog("[IdeviceGateway] cleanup() freeing pairingFile")
             if pairingFileType == .rppairing {
@@ -138,12 +139,12 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         super.setLogging(enabled)
     }
 
-    private func syncStart(pairingFileContent: String, preferred: PairingProtocol?) throws {
+    private func syncStart(pairingFileContent: String, preferred: PairingProtocol?, debugLogging: Bool = true) throws {
         debugLog("[IdeviceGateway] start() called, pairingFileContent length: \(pairingFileContent.count)")
         cleanup()
         
         #if DEBUG
-        setLogging(true)
+        if debugLogging { setLogging(true) }
         #endif
 
         let parsedPairingFile: any PairingFile
@@ -982,8 +983,38 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         return preferred
     }
     public static func validatePairingForRefresh(_ content: String) throws { _ = try refreshProtocol(content) }
+    public func startForRemoteInstall(pairingFileContent: String, port: UInt16) async throws {
+        guard try Self.refreshProtocol(pairingFileContent) == .rppairing else {
+            throw IdeviceGatewayError(.invalidPairingFile, reason: "This installation connection needs an Apple Remote Pairing record.")
+        }
+        setLogging(false)
+        idevice_set_global_timeout(30)
+        setDeviceEndpointIp("10.7.0.1")
+        setPort(port, for: .rppairing)
+        try await withFFIDispatch {
+            try self.syncStart(pairingFileContent: pairingFileContent, preferred: .rppairing, debugLogging: false)
+        }
+    }
+
     public func startForRefresh(pairingFileContent: String) async throws {
         try await start(pairingFileContent: pairingFileContent, preferred: Self.refreshProtocol(pairingFileContent))
+    }
+
+    public func removeStagedRemoteBuild(artifactID: String) async throws {
+        guard UUID(uuidString: artifactID) != nil else {
+            throw IdeviceGatewayError(.serviceError, reason: "Invalid staged artifact identifier.")
+        }
+        try await withFFIDispatch {
+            try self.verifyInitialized()
+            try self.performWithEitherService(connectRP: afc_client_connect_rsd, connectLockdown: afc_client_connect,
+                cleanup: afc_client_free, serviceName: "AFC staging") { client in
+                let path = MinimuxerConstants.pkgPath + "/" + artifactID
+                if let error = path.withCString({ afc_remove_path_and_contents(client, $0) }) {
+                    defer { idevice_error_free(error) }
+                    throw IdeviceGatewayError(.serviceError, reason: self.getErrorMessage(from: error))
+                }
+            }
+        }
     }
 
     /// Luna addition: read back the installed revision after an uncertain handoff.
@@ -1888,7 +1919,8 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         outPath: String,
         resolveFileName: ((String, String) -> String)?,
         onReady: @escaping (String, UInt16, [String: String]) -> Void,
-        onPin: @escaping (String) -> Void
+        onPin: @escaping (String) -> Void,
+        waitSeconds: Int?
     ) throws -> PairedDeviceRecord {
         debugLog("[IdeviceGateway] startWirelessPair() called, hostName: \(hostName), hostModel: \(hostModel), outPath: \(outPath)")
 
@@ -1939,7 +1971,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         onReady(identifier, acceptor.port, txtRecords)
 
         verboseLog("[IdeviceGateway] startWirelessPair() waiting for incoming connection via accept()...")
-        let clientFd = try acceptor.accept()
+        let clientFd = try acceptor.accept(waitSeconds: waitSeconds)
         defer { close(clientFd) }
 
         verboseLog("[IdeviceGateway] startWirelessPair() client connected on fd: \(clientFd), starting handshake via pairable_host_accept_fd...")
@@ -1964,7 +1996,6 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
                 guard let pin = pin, let context = context else { return }
                 let ctxObj = Unmanaged<PinContext>.fromOpaque(context).takeUnretainedValue()
                 let pinStr = String(cString: pin)
-                verboseLog("[IdeviceGateway] startWirelessPair() received pin: \(pinStr)")
                 ctxObj.callback(pinStr)
             },
             pinContextPtr,
@@ -2451,6 +2482,19 @@ extension IdeviceGateway {
         onReady: @escaping @Sendable (String, UInt16, [String: String]) -> Void,
         onPin: @escaping @Sendable (String) -> Void
     ) async throws -> PairedDeviceRecord {
+        try await startWirelessPair(hostName: hostName, hostModel: hostModel, outPath: outPath, resolveFileName: resolveFileName,
+            onReady: onReady, onPin: onPin, waitSeconds: nil)
+    }
+
+    public func startWirelessPair(
+        hostName: String,
+        hostModel: String,
+        outPath: String,
+        resolveFileName: (@Sendable (String, String) -> String)?,
+        onReady: @escaping @Sendable (String, UInt16, [String: String]) -> Void,
+        onPin: @escaping @Sendable (String) -> Void,
+        waitSeconds: Int?
+    ) async throws -> PairedDeviceRecord {
         try await withFFIDispatch {
             try self.syncStartWirelessPair(
                 hostName: hostName,
@@ -2458,7 +2502,8 @@ extension IdeviceGateway {
                 outPath: outPath,
                 resolveFileName: resolveFileName,
                 onReady: onReady,
-                onPin: onPin
+                onPin: onPin,
+                waitSeconds: waitSeconds
             )
         }
     }

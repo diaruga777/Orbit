@@ -323,6 +323,38 @@ BGProcessing windows when iOS grants them. A new authenticated readiness lease
 requeues that device’s waiting artifacts. Uncertain installs still require
 readback before retry. The inherited implementation has synthetic Apple/TLS/relay coverage; **the standalone Orbit extraction has not been accepted on a physical phone or a free Personal Team in CI**. Do not infer those results from simulator builds.
 
+### Phone-local Apple Remote Pairing
+
+The opt-in `project.remote-install.yml` build adds an Apple Network
+Extension with one host route and no external peer, listener, or default
+route. The standard project keeps its original signing requirements. The
+optional build needs Apple profiles for both Orbit and its tunnel extension.
+The Apple system VPN prompt and the Developer Mode pairing PIN require the
+user. The PIN stays in the setup alert. The Remote Pairing key stays in
+ThisDeviceOnly storage on iPhone. The Mac's Apple sign-in and app signing stay
+in Xcode.
+
+In this mode the iPhone resolves its own Remote Pairing advertisement and
+authenticates the actual device through Apple's RSD connection. The UDID must
+match the physical device previously enrolled with the Mac. Discovery never
+selects a LAN peer's address. A signed readiness challenge binds the phone's
+installation key, device, route generation and signed-build mode. That lease
+can open only the signed-build stream. Legacy Lockdown leases and the private
+Apple broker cannot open one. A live signed-build lease selects this path for
+ordinary apps without waiting for a Mac-to-phone CoreDevice connection.
+
+The Mac retains and validates the original signed app, exports a bounded IPA,
+and sends it on a fresh authenticated stream using the existing Orbit connection. The iPhone checks the length and
+archive digest before unzipping. A half-close marks authorization to install
+after the Mac journals the route. The iPhone checks the exact app identity,
+uploads the untouched app bundle through Apple AFC and asks Apple's
+Installation Proxy to install it. A fresh authenticated RSD connection reads
+back bundle ID, short version and build. Orbit records success only when all
+three match. The phone leaves the stream open until the Mac consumes the
+receipt, including when QUIC has only queued the final data. The next attempt reads back the retained revision before issuing
+another Install, including when receipt delivery failed. Orbit self-updates
+still use the independent native route.
+
 ## Known boundaries
 
 - An Xcode project-file check is preliminary. Private dependencies, missing secrets, unsupported entitlements, nonshared schemes or an unavailable SDK can still stop a build.

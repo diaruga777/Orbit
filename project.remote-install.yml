@@ -1,0 +1,43 @@
+# Generate an opt-in project with xcodegen --spec project.remote-install.yml.
+include:
+  - project.yml
+name: OrbitRemoteInstall
+targets:
+  Orbit:
+    info:
+      path: Apps/Orbit/Info.RemoteInstall.plist
+      properties:
+        NSBonjourServices: [_remotepairing._tcp, _remotepairing-pairable-host._tcp]
+    entitlements:
+      path: Apps/Orbit/OrbitRemoteInstall.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)$(ORBIT_IOS_BUNDLE_IDENTIFIER)"]
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Apps/Orbit/OrbitRemoteInstall.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ORBIT_LOCAL_TUNNEL"
+    dependencies:
+      - target: OrbitLocalTunnel
+  OrbitLocalTunnel:
+    type: app-extension
+    platform: iOS
+    sources: [Apps/OrbitLocalTunnel]
+    info:
+      path: Apps/OrbitLocalTunnel/Info.plist
+      properties:
+        CFBundleDisplayName: Orbit Apple Connection
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).PacketTunnelProvider"
+    entitlements:
+      path: Apps/OrbitLocalTunnel/OrbitLocalTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ORBIT_IOS_BUNDLE_IDENTIFIER).local-tunnel"
+        CODE_SIGN_ENTITLEMENTS: Apps/OrbitLocalTunnel/OrbitLocalTunnel.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES

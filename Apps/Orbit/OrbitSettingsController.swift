@@ -114,6 +114,12 @@ import OrbitWire
             alert.addAction(UIAlertAction(title: "Check Installation", style: .default) { [weak self] _ in
                 Task { await self?.checkInstallation() }
             })
+            #if ORBIT_LOCAL_TUNNEL
+            alert.addAction(UIAlertAction(title: "Pair Apple Installation", style: .default) { [weak self] _ in
+                guard let self else { return }
+                OrbitApplePairingSetup(controller: self).start(connection: self.connection)
+            })
+            #endif
         }
         alert.addAction(UIAlertAction(title: "View Mac Connection", style: .default) { [weak self] _ in self?.openMac() })
         alert.addAction(UIAlertAction(title: "Done", style: .cancel))
@@ -123,7 +129,7 @@ import OrbitWire
         let message: String
         do {
             try await connection.checkInstallConnection()
-            message = "This iPhone’s Apple install service answered on Wi-Fi. Keep Orbit open while your Mac installs and verifies the build."
+            message = "This iPhone’s Apple install service answered. Keep Orbit open until installation is verified."
         } catch { message = error.localizedDescription }
         guard viewIfLoaded?.window != nil else { return }
         let result = UIAlertController(title: "Installation Check", message: message, preferredStyle: .alert)

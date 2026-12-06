@@ -48,5 +48,5 @@ let package = Package(
             .product(name: "TreeSitterJavaScriptRunestone", package: "TreeSitterLanguages", condition: .when(platforms: [.iOS])),
             .product(name: "TreeSitterCRunestone", package: "TreeSitterLanguages", condition: .when(platforms: [.iOS]))
         ], resources: [.copy("Resources/Acknowledgements.txt")]),
-        .testTarget(name: "OrbitTests", dependencies: ["OrbitCore", "OrbitMac", "OrbitHost", "OrbitTransport", "OrbitWire"])
+        .testTarget(name: "OrbitTests", dependencies: ["OrbitCore", "OrbitMac", "OrbitHost", "OrbitTransport", "OrbitWire", "OrbitRefresh"])
     ], swiftLanguageModes: [.v5])

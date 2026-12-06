@@ -81,7 +81,7 @@ public final class CodeUnixAppleBroker: @unchecked Sendable {
             guard Array(header.prefix(4)) == [76, 67, 65, 49], size > 0, size <= 1024 else { throw CodeFailure("Invalid Apple broker frame.") }
             let request = try await JSONDecoder().decode(Request.self, from: socket.read(exactly: Int(size)))
             let valid = lock.withCriticalScope { () -> Bool in
-                guard !ended, request.version == 1, request.token == token, request.service.permits(port: request.port) else { return false }
+                guard !ended, request.version == 1, request.token == token, request.service != .signedBuild, request.service.permits(port: request.port) else { return false }
                 var known = ports[request.service] ?? []
                 guard known.contains(request.port) || known.count < (request.service == .lockdown ? 1 : 4) else { return false }
                 known.insert(request.port); ports[request.service] = known; return true

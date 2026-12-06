@@ -9,6 +9,7 @@ public actor CodePhoneReverseRuntime {
     private let mac: String
     private let generation: String
     private let provider: CodeInstallProvider
+    private let signedBuild: Bool?
     private let dial: @Sendable () async throws -> any CodeInstallStream
     private let available: @Sendable () async throws -> Void
     public typealias OpenEndpoint = @Sendable (CodeAppleStreamService, UInt16) async throws -> any CodeDeviceFlowSocket
@@ -20,13 +21,13 @@ public actor CodePhoneReverseRuntime {
     private var streams: [String: any CodeInstallStream] = [:]
     private var stopped = false
     public init(client: CodeClient, identity: CodeInstallEndpointIdentity, accountPeerID: String, macPeerID: String,
-                generation: String, provider: CodeInstallProvider,
+                generation: String, provider: CodeInstallProvider, signedBuild: Bool? = nil,
                 dial: @escaping @Sendable () async throws -> any CodeInstallStream,
                 available: @escaping @Sendable () async throws -> Void,
                 prepareEndpoint: @escaping @Sendable () async throws -> OpenEndpoint,
                 record: @escaping @Sendable (String, Error?) -> Void = { _, _ in }) {
         self.client = client; self.identity = identity; account = accountPeerID; mac = macPeerID
-        self.generation = generation; self.provider = provider; self.dial = dial; self.available = available; self.prepareEndpoint = prepareEndpoint; self.record = record
+        self.generation = generation; self.provider = provider; self.signedBuild = signedBuild; self.dial = dial; self.available = available; self.prepareEndpoint = prepareEndpoint; self.record = record
     }
     public var isActive: Bool { readiness != nil && !stopped }
     @discardableResult public func start() async throws -> Bool {
@@ -36,17 +37,17 @@ public actor CodePhoneReverseRuntime {
         let open = try await prepareEndpoint()
         try await available()
         guard !stopped else { throw CancellationError() }
-        var control = CodeReverseControl(); control.bindingID = binding.id; control.generation = generation; control.provider = provider
+        var control = CodeReverseControl(); control.bindingID = binding.id; control.generation = generation; control.provider = provider; control.signedBuild = signedBuild
         var request = CodeRequest(.endpointReadyBegin); request.reverse = control
         guard let bytes = try await client.call(request).reverseChallenge else { throw CodeFailure("The Mac did not return a readiness challenge.") }
         let challenge = try JSONDecoder().decode(CodeReverseChallenge.self, from: bytes)
         guard challenge.version == 1, challenge.purpose == "readiness", challenge.bindingID == binding.id,
-              challenge.accountPeerID == account, challenge.deviceID == binding.deviceID, challenge.generation == generation else { throw CodeFailure("Phone readiness identity changed.") }
+              challenge.accountPeerID == account, challenge.deviceID == binding.deviceID, challenge.generation == generation, challenge.signedBuild == signedBuild else { throw CodeFailure("Phone readiness identity changed.") }
         control.sessionID = challenge.id; control.signature = try identity.sign(challenge: bytes)
         request = CodeRequest(.endpointReadyFinish); request.reverse = control
         guard let value = try await client.call(request).reverseReadiness, value.id == challenge.id,
               value.bindingID == binding.id, value.deviceID == binding.deviceID, value.generation == generation,
-              value.provider == provider, !stopped else { throw CodeFailure("Phone readiness was not confirmed.") }
+              value.provider == provider, value.signedBuild == signedBuild, !stopped else { throw CodeFailure("Phone readiness was not confirmed.") }
         readiness = value; record("ready", nil)
         poller = Task { await self.poll(value, open: open) }
         return true

@@ -126,6 +126,7 @@ public actor CodeDeviceFlowAuthority {
 /// registry supplied by the host. There is no wire-level host or port argument.
 public enum CodeDeviceFlowProxy {
     public static func serve(stream: any CodeInstallStream, authenticatedPeerID: String, authority: CodeDeviceFlowAuthority,
+                             waitForReceiptRead: Bool = false,
                              openEndpoint: @escaping @Sendable (String) async throws -> any CodeDeviceFlowSocket) async throws {
         try await withTaskCancellationHandler {
             defer { stream.close() }
@@ -154,7 +155,12 @@ public enum CodeDeviceFlowProxy {
                                 try await authority.consume(frame.payload.count, open: open, peerID: authenticatedPeerID)
                                 switch frame.kind {
                                 case .data: try await socket.write(frame.payload)
-                                case .halfClose: try await socket.halfClose(); return
+                                case .halfClose:
+                                    try await socket.halfClose()
+                                    // QUIC writes may only enqueue the receipt. Keep this side
+                                    // open until the client reads it and closes the stream.
+                                    if waitForReceiptRead { _ = try? await stream.read(exactly: 1) }
+                                    return
                                 case .close: socket.close(); return
                                 default: throw CodeFailure("Unexpected device flow frame.")
                                 }

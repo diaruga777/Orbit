@@ -11,7 +11,8 @@ public enum CodeReversePhoneFlow {
                              openEndpoint: @escaping @Sendable (CodeAppleStreamService, UInt16) async throws -> any CodeDeviceFlowSocket) async throws {
         defer { stream.close() }
         guard demand.sessionID == readiness.id, demand.bindingID == readiness.bindingID, demand.deviceID == readiness.deviceID,
-              demand.generation == readiness.generation, demand.service.permits(port: demand.port),
+              demand.generation == readiness.generation, (demand.service == .signedBuild) == (readiness.signedBuild == true),
+              demand.service.permits(port: demand.port),
               UUID(uuidString: demand.id) != nil else { throw CodeFailure("Apple stream request targets a different phone.") }
         let challenge = try JSONDecoder().decode(CodeReverseChallenge.self, from: demand.challenge)
         guard challenge.version == 1, challenge.purpose == "apple-flow", challenge.id == demand.id,
@@ -38,7 +39,8 @@ public enum CodeReversePhoneFlow {
                 } catch { stream.close(); await authority.revoke(sessionID: grant.sessionID) }
             }
             defer { heartbeat.cancel() }
-            try await CodeDeviceFlowProxy.serve(stream: stream, authenticatedPeerID: macPeerID, authority: authority) { endpoint in
+            try await CodeDeviceFlowProxy.serve(stream: stream, authenticatedPeerID: macPeerID, authority: authority,
+                waitForReceiptRead: demand.service == .signedBuild) { endpoint in
                 guard endpoint == demand.id else { throw CodeFailure("Unexpected Apple endpoint.") }
                 try await available()
                 return try await openEndpoint(demand.service, demand.port)

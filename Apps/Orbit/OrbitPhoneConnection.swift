@@ -1,5 +1,6 @@
 import Foundation
 import OrbitCore
+import OrbitRefresh
 import OrbitWire
 import OrbitTransport
 
@@ -39,17 +40,38 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                 else if case .tailscale = route { provider = .tailscale }
                 else { provider = .local }
                 let local = provider == .dumbpipe ? try await OrbitDumbpipe.shared.start() : try transport.identity()
+                #if ORBIT_LOCAL_TUNNEL
+                let pairedForInstall = (try? await CodeModernAppleInstall.shared.hasPairing()) == true
+                let modern = pairedForInstall ? (try await OrbitLocalTunnel.connected()) : false
+                #else
+                let modern = false
+                #endif
                 let runtime = CodePhoneReverseRuntime(client: client,
                     identity: try installationIdentity(),
                     accountPeerID: account.isEmpty ? local.description : account, macPeerID: generation,
-                    generation: generation, provider: provider, dial: { [self] in
+                    generation: generation, provider: provider, signedBuild: modern ? true : nil, dial: { [self] in
                         // Open a fresh stream on the route already authenticated by this window.
                         return OrbitInstallStream(authenticatedStream: try await transport.dial(route, expecting: code.deviceID,
                             irohRelay: code.irohRelay, lanProbeTimeout: automatic ? 1.5 : 20))
                     }, available: { [self] in
                         try Task.checkCancellation()
                         guard paired == pairingCode, snapshot == savedRoutes, await isAllowed() else { throw CancellationError() }
-                    }, prepareEndpoint: {
+                    }, prepareEndpoint: { [self] in
+                        #if ORBIT_LOCAL_TUNNEL
+                        if modern {
+                            let binding = try await installBinding()
+                            let port = await OrbitLocalTunnel.remotePairingPort()
+                            try await CodeModernAppleInstall.shared.check(expectedDevice: binding.deviceID, port: port)
+                            return { service, portNumber in
+                                guard service == .signedBuild, portNumber == 0 else { throw CodeFailure("Unexpected Apple service request.") }
+                                return try await CodeModernAppleInstall.shared.endpoint(expectedDevice: binding.deviceID, port: port, available: {
+                                    try Task.checkCancellation()
+                                    guard paired == self.pairingCode, snapshot == self.savedRoutes, await isAllowed(),
+                                          try await OrbitLocalTunnel.connected() else { throw CancellationError() }
+                                })
+                            }
+                        }
+                        #endif
                         let appleRoute = try await OrbitLocalAppleRoute.verified()
                         OrbitDiagnostics.shared.record("connection", "apple_service_reachable", ["route": "wifi"])
                         return { service, port in try await appleRoute.open(service, port: port) }
@@ -75,13 +97,26 @@ final class OrbitPhoneConnection: @unchecked Sendable {
         }
     }
     func checkInstallConnection() async throws {
+        let binding = try await installBinding()
+        #if ORBIT_LOCAL_TUNNEL
+        if try await CodeModernAppleInstall.shared.hasPairing() {
+            try await OrbitLocalTunnel.connect()
+            let port = await OrbitLocalTunnel.remotePairingPort()
+            try await CodeModernAppleInstall.shared.check(expectedDevice: binding.deviceID, port: port)
+            return
+        }
+        #endif
+        _ = try await OrbitLocalAppleRoute.verified()
+    }
+
+    func installBinding() async throws -> CodeEndpointBinding {
         guard !pairingCode.isEmpty else { throw CodeFailure("Connect your Mac first.") }
         let identity = try installationIdentity()
         let bindings = try await client.call(CodeRequest(.endpointStatus)).endpointBindings ?? []
-        guard bindings.contains(where: { $0.publicKey == identity.publicKey }) else {
+        guard let binding = bindings.first(where: { $0.publicKey == identity.publicKey }) else {
             throw CodeFailure("Connect and unlock this iPhone, then choose Authorize This Phone in Orbit → More → Mac.")
         }
-        _ = try await OrbitLocalAppleRoute.verified()
+        return binding
     }
 
     private func installationIdentity() throws -> CodeInstallEndpointIdentity {
