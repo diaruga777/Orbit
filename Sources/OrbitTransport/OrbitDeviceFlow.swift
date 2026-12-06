@@ -58,9 +58,6 @@ public struct OrbitLocalAppleRoute: Equatable, Sendable {
     }
 
     let address: Address
-    let vpnPeer: String?
-    public var usesLocalDevVPN: Bool { vpnPeer != nil }
-
     public static func verified() async throws -> Self {
         try await OrbitInstallNetwork.requireWiFi()
         for route in candidates(addresses: addresses()) {
@@ -71,18 +68,12 @@ public struct OrbitLocalAppleRoute: Equatable, Sendable {
             }
         }
         try Task.checkCancellation()
-        throw CodeFailure("Can’t reach this iPhone’s Apple install service. Connect LocalDevVPN, then reopen Orbit.")
+        throw CodeFailure("Orbit can’t reach the Apple install service on this iPhone. Connect it to Xcode by cable or on the same Wi-Fi to finish installing.")
     }
 
     static func candidates(addresses: [Address]) -> [Self] {
-        // Restrict the optional peer to LocalDevVPN’s default route, with its
-        // current or legacy interface address assigned to a tunnel on this phone.
-        let tunnel = addresses.filter {
-            $0.ipv4 && $0.interface.hasPrefix("utun") && ["10.7.1.1", "10.7.0.2"].contains($0.host)
-        }.map { Self(address: $0, vpnPeer: "10.7.0.1") }
         let wifi = addresses.filter { ["en0", "en1"].contains($0.interface) }
-        return Array(tunnel.prefix(1)) + (wifi.filter(\.ipv4) + wifi.filter { !$0.ipv4 }).prefix(4)
-            .map { Self(address: $0, vpnPeer: nil) }
+        return (wifi.filter(\.ipv4) + wifi.filter { !$0.ipv4 }).prefix(4).map { Self(address: $0) }
     }
 
     public func open(_ service: CodeAppleStreamService, port: UInt16) async throws -> any CodeDeviceFlowSocket {
@@ -94,12 +85,7 @@ public struct OrbitLocalAppleRoute: Equatable, Sendable {
         guard Self.addresses().contains(address) else {
             throw CodeFailure("The phone’s Apple install route changed.")
         }
-        let parameters = NWParameters.tcp
-        if vpnPeer != nil {
-            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address.host), port: .any)
-            parameters.requiredInterfaceType = .other
-        }
-        return try await OrbitDeviceSocket.connect(host: vpnPeer ?? address.host, port: port, parameters: parameters, timeout: timeout)
+        return try await OrbitDeviceSocket.connect(host: address.host, port: port, timeout: timeout)
     }
 
     fileprivate static func addresses() -> [Address] {
@@ -125,11 +111,11 @@ public struct OrbitLocalAppleRoute: Equatable, Sendable {
 private final class OrbitDeviceSocket: CodeDeviceFlowSocket, @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "Orbit.Code.DeviceSocket")
-    private init(host: String, port: UInt16, parameters: NWParameters) {
-        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: parameters)
+    private init(host: String, port: UInt16) {
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
     }
-    static func connect(host: String, port: UInt16, parameters: NWParameters = .tcp, timeout: TimeInterval = 5) async throws -> OrbitDeviceSocket {
-        let socket = OrbitDeviceSocket(host: host, port: port, parameters: parameters)
+    static func connect(host: String, port: UInt16, timeout: TimeInterval = 5) async throws -> OrbitDeviceSocket {
+        let socket = OrbitDeviceSocket(host: host, port: port)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let completion = DeviceSocketCompletion()

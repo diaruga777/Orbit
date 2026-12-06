@@ -51,8 +51,7 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                         guard paired == pairingCode, snapshot == savedRoutes, await isAllowed() else { throw CancellationError() }
                     }, prepareEndpoint: {
                         let appleRoute = try await OrbitLocalAppleRoute.verified()
-                        OrbitDiagnostics.shared.record("connection", "apple_service_reachable",
-                            ["route": appleRoute.usesLocalDevVPN ? "localdevvpn" : "wifi"])
+                        OrbitDiagnostics.shared.record("connection", "apple_service_reachable", ["route": "wifi"])
                         return { service, port in try await appleRoute.open(service, port: port) }
                     }, record: { state, error in
                         if let error, !(error is CancellationError) {
@@ -75,14 +74,14 @@ final class OrbitPhoneConnection: @unchecked Sendable {
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
-    func checkInstallConnection() async throws -> Bool {
+    func checkInstallConnection() async throws {
         guard !pairingCode.isEmpty else { throw CodeFailure("Connect your Mac first.") }
         let identity = try installationIdentity()
         let bindings = try await client.call(CodeRequest(.endpointStatus)).endpointBindings ?? []
         guard bindings.contains(where: { $0.publicKey == identity.publicKey }) else {
             throw CodeFailure("Connect and unlock this iPhone, then choose Authorize This Phone in Orbit → More → Mac.")
         }
-        return try await OrbitLocalAppleRoute.verified().usesLocalDevVPN
+        _ = try await OrbitLocalAppleRoute.verified()
     }
 
     private func installationIdentity() throws -> CodeInstallEndpointIdentity {

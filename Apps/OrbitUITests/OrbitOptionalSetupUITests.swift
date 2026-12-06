@@ -51,7 +51,7 @@ final class OrbitOptionalSetupUITests: XCTestCase {
             let remoteRow = app.cells["settings.remote"]
             XCTAssertTrue(refreshRow.waitForExistence(timeout: 5))
             XCTAssertEqual(refreshRow.value as? String, refresh ? "Ready" : "Setup needed")
-            XCTAssertEqual(remoteRow.value as? String, remote ? "Ready" : "Setup needed")
+            XCTAssertEqual(remoteRow.value as? String, remote ? "Mac connection set up" : "Setup needed")
             let more = app.tabBars.buttons["More"]
             // UIKit draws this badge but exposes an empty accessibility value.
             // Check the rendered tab item, including the badge, in all four states.
@@ -84,7 +84,6 @@ final class OrbitOptionalSetupUITests: XCTestCase {
         app.navigationBars.buttons["More"].tap()
         app.cells["settings.remote"].tap()
         XCTAssertTrue(app.alerts["Remote builds"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.alerts.buttons["Get LocalDevVPN"].exists)
         app.alerts.buttons["Check Installation"].tap()
         let result = app.alerts["Installation Check"]
         XCTAssertTrue(result.waitForExistence(timeout: 5))
@@ -95,7 +94,7 @@ final class OrbitOptionalSetupUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Orbit Mac"].waitForExistence(timeout: 5))
         app.terminate(); app.launch()
         XCTAssertTrue(app.cells["settings.remote"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.cells["settings.remote"].value as? String, "Ready")
+        XCTAssertEqual(app.cells["settings.remote"].value as? String, "Mac connection set up")
         XCTAssertEqual(app.cells["settings.refresh"].value as? String, "Setup needed")
     }
 }

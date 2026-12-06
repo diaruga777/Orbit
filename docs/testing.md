@@ -1305,16 +1305,16 @@ same installed copy reopens with its TCP listener within about 30 seconds.
 ## Phone-local service reachability
 
 The reverse-flow fixtures cover the phone’s readiness gate, route selection
-from numeric interface addresses, and an authorized Apple socket that opens
-after the five-second grant deadline. Python and Go fixtures and Simulator
+from numeric phone-owned Wi-Fi addresses (excluding VPN interfaces), and an
+authorized Apple socket that opens after the five-second grant deadline. Python and Go fixtures and Simulator
 builds do not establish physical device service availability.
 
 For physical acceptance, authorize an unlocked phone while Xcode can reach it.
 Move the phone to a second Wi-Fi network and verify **More → Remote builds →
-Check Installation** independently of the Mac connection. If the Apple service
-is unavailable, enable LocalDevVPN with default settings, return to Orbit and
-repeat the check. Keep Orbit open for the first remote install. Confirm that
-a waiting build keeps the same job and artifact IDs, uses the authorized
-forwarder, and succeeds only after exact Apple revision readback. Also check
-that disconnecting after handoff leaves the install unconfirmed until readback
-and that an Orbit self-update waits for the independent native connection.
+Check Installation** independently of the Mac connection. Keep Orbit open
+during the first remote install. A separate-network pass requires an
+authenticated Apple stream, a completed install, and exact revision readback.
+If the phone only exposes CoreDevice, confirm that Orbit keeps the same job
+and artifact IDs and then completes over the independent Xcode connection.
+Also check that disconnecting after handoff leaves the install unconfirmed
+until readback and that an Orbit self-update waits for native Apple access.

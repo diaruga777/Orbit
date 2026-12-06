@@ -105,7 +105,7 @@ final class CodeReverseFlowTests: XCTestCase {
         XCTAssertFalse(active)
     }
 
-    func testLocalAppleRoutesOnlyUsePhoneWiFiAndDefaultLocalDevVPNInterfaces() {
+    func testLocalAppleRoutesOnlyUseAddressesAssignedToPhoneWiFi() {
         typealias Address = OrbitLocalAppleRoute.Address
         let routes = OrbitLocalAppleRoute.candidates(addresses: [
             Address(interface: "en0", host: "10.7.1.1", ipv4: true),
@@ -114,9 +114,11 @@ final class CodeReverseFlowTests: XCTestCase {
             Address(interface: "utun1", host: "10.7.1.1", ipv4: true),
             Address(interface: "en0", host: "fe80::123%en0", ipv4: false),
         ])
-        XCTAssertEqual(routes.map(\.address.interface), ["utun1", "en0", "en0"])
-        XCTAssertEqual(routes.first?.vpnPeer, "10.7.0.1")
-        XCTAssertEqual(routes.map(\.usesLocalDevVPN), [true, false, false])
+        XCTAssertEqual(routes.map(\.address.interface), ["en0", "en0"])
+        XCTAssertEqual(routes.map(\.address.host), ["10.7.1.1", "fe80::123%en0"])
+        XCTAssertTrue(OrbitLocalAppleRoute.candidates(addresses: [
+            Address(interface: "utun1", host: "10.7.1.1", ipv4: true)
+        ]).isEmpty)
     }
 
     func testDifferentPhoneKeyCannotOpenAppleSocketEvenWithSharedAccount() async throws {

@@ -38,7 +38,7 @@ public struct CodeReverseInstaller: CodeArtifactInstalling {
         do { readiness = try await configuration.hub.readiness(deviceID: artifact.target.deviceID) }
         catch {
             return CodeArtifactInstallResult(state: .waitingForPhone, error: CodeOvernightError(.transport, stage: "proxy.readiness",
-                recovery: "Open Orbit on your iPhone. For remote installs, run the check in More → Remote builds."))
+                recovery: "The build is saved. Open Orbit on your iPhone and check the Apple connection in More → Remote builds."))
         }
         var started = false
         do {
@@ -110,7 +110,7 @@ public struct CodeReverseInstaller: CodeArtifactInstalling {
         case .transport:
             recovery = state == .unknownCompletion
                 ? "Reconnect your iPhone so Orbit can confirm whether this build installed."
-                : "The Apple install connection dropped. Keep Orbit open and run the check in More → Remote builds."
+                : "Orbit couldn’t reach the Apple install service. Check the connection in More → Remote builds."
         default: recovery = "Installation couldn’t be confirmed. Check Mac diagnostics before retrying."
         }
         return CodeArtifactInstallResult(state: state, error: CodeOvernightError(kind, stage: "proxy." + reply.stage, recovery: recovery), connectionDescription: description)

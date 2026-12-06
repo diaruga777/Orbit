@@ -285,13 +285,17 @@ Profile refresh is scoped to the selected automatic-signing team, bundle identif
 
 ## Remote installation
 
-A control pipe by itself does not expose Apple's installation services. Native deployment uses the Mac's existing Xcode/CoreDevice USB or Wi-Fi connection. The optional remote path:
+Native deployment uses the Mac’s existing Xcode/CoreDevice USB or Wi-Fi
+connection. A separate optional remote path is implemented for legacy Lockdown.
+CoreDevice Remote Pairing is a distinct protocol and the remote helper does
+not implement it. A working Orbit connection can carry build requests on a
+different network while the Apple install remains pending. The Lockdown path:
 
 1. Enrolls the physical phone while that native Apple connection can verify its private installation key through its own Orbit app container.
 2. Checks physical Wi-Fi and probes the phone’s Lockdown socket before advertising
-   short-lived readiness. It can use a phone-owned Wi-Fi address or the default
-   on-device LocalDevVPN peer via a matching tunnel source address. The chosen
-   local route is reused for the session’s service sockets.
+   short-lived readiness. It checks only numeric addresses assigned to the
+   phone’s Wi-Fi interfaces and reuses the selected address for the session’s
+   service sockets.
 3. Opens a fresh phone-initiated, authenticated stream for each bounded Apple service demand.
 4. Restricts forwarding to Lockdown and authenticated dynamic AFC/Installation Proxy ports on that phone's own interfaces.
 5. Uses the Mac's existing selected pairing record through the bundled helper, pins the paired device certificate, validates UDID, installs the retained signed artifact, and reads back exact bundle/version/build.
@@ -309,7 +313,9 @@ Mac rebuilds, source editing, catalog reads and compilation-only jobs remain
 available. This preflight does not prove Apple-service availability or confirmed
 installation, and network changes after acceptance still use existing recovery.
 
-The installation check in More reports authorization and socket reachability.
+The installation check in More reports authorization and Lockdown socket
+reachability separately from the Mac connection. A missing listener leaves
+the compiled artifact waiting for an independent Xcode connection.
 The Mac pins the device certificate and reads the exact installed revision
 during actual installation. The iOS client offers readiness in the foreground,
 during an active build’s existing background execution window, and in scheduled

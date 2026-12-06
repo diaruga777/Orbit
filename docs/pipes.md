@@ -100,4 +100,8 @@ The Mac's iroh secret is stored under `~/.orbit/Identity/iroh.key`; the phone's 
 
 ## Diagnostics
 
-`bin/orbit status` reports the selected provider. If control works but installation waits, check Xcode's device connection and unlock the phone. To use remote forwarding, authorize that exact physical phone while the native Apple connection is available, then keep Orbit active or allow an iOS background execution window. A tunnel is not evidence that Apple exposed the required installation services on that phone.
+`bin/orbit status` reports the selected provider. If control works but installation
+waits, check **More → Remote builds → Check Installation** on the phone.
+Forwarding requires a reachable Lockdown service and authorization for that
+physical phone. If the service is unavailable, unlock the phone and reconnect
+it to Xcode by cable or on the same Wi-Fi. Orbit keeps the compiled build.
