@@ -71,7 +71,7 @@ import OrbitWire
             let refresh = indexPath.row == 0
             let complete = refresh ? status.refresh : status.remote
             cell.textLabel?.text = refresh ? "Phone-only refresh" : "Remote builds"
-            cell.detailTextLabel?.text = complete ? "Ready" : (refresh ? "Renew installed apps without your Mac" : "Build away from home")
+            cell.detailTextLabel?.text = complete ? (refresh ? "Ready" : "Mac connection set up") : (refresh ? "Renew installed apps without your Mac" : "Build away from home")
             cell.imageView?.image = UIImage(systemName: refresh ? "arrow.clockwise" : "network")
             cell.accessibilityIdentifier = refresh ? "settings.refresh" : "settings.remote"
             cell.accessibilityValue = complete ? "Ready" : "Setup needed"
@@ -107,11 +107,35 @@ import OrbitWire
     }
     private func showRemoteSetup() {
         let message = status.remote
-            ? "Remote connections are set up. \(connection.connectionName.map { "Saved connection: \($0). " } ?? "")To switch, open Orbit Mac → Settings."
+            ? "Your Mac connection is set up. Check whether this iPhone can reach its Apple install service."
             : "Choose Automatic (iroh), Tailscale, or a private relay in Orbit Mac → Settings. Keep Orbit open on this iPhone to sync the change."
         let alert = UIAlertController(title: "Remote builds", message: message, preferredStyle: .alert)
+        if status.remote {
+            alert.addAction(UIAlertAction(title: "Check Installation", style: .default) { [weak self] _ in
+                Task { await self?.checkInstallation() }
+            })
+            alert.addAction(UIAlertAction(title: "Get LocalDevVPN", style: .default) { _ in
+                UIApplication.shared.open(URL(string: "https://apps.apple.com/app/id6755608044")!)
+            })
+        }
         alert.addAction(UIAlertAction(title: "View Mac Connection", style: .default) { [weak self] _ in self?.openMac() })
         alert.addAction(UIAlertAction(title: "Done", style: .cancel))
         present(alert, animated: true)
+    }
+    private func checkInstallation() async {
+        let message: String
+        do {
+            let vpn = try await connection.checkInstallConnection()
+            message = (vpn ? "Apple’s install service is reachable through LocalDevVPN." : "Apple’s install service is reachable on Wi-Fi.")
+                + " Keep Orbit open while your Mac installs."
+        } catch { message = error.localizedDescription }
+        guard viewIfLoaded?.window != nil else { return }
+        let result = UIAlertController(title: "Installation Check", message: message, preferredStyle: .alert)
+        result.addAction(UIAlertAction(title: "Done", style: .cancel))
+        if let current = presentedViewController as? UIAlertController, current.title == "Remote builds" {
+            current.dismiss(animated: true) { [weak self] in self?.present(result, animated: true) }
+        } else if presentedViewController == nil {
+            present(result, animated: true)
+        }
     }
 }

@@ -103,13 +103,17 @@ public actor CodeReverseFlowHub {
             let binding = try await lookup(session.value.bindingID, peer)
             guard flows[proof.flowID] != nil, sessions[proof.sessionID]?.value == session.value,
                   CodeInstallEndpointIdentity.verify(signature: proof.signature, challenge: pending.demand.challenge, publicKey: binding.publicKey) else { throw CodeFailure("Apple stream phone identity could not be verified.") }
-            let timeout = Task { try? await Task.sleep(for: .seconds(5)); if !Task.isCancelled { stream.close() } }
-            defer { timeout.cancel() }
+            let grantTimeout = Task { try? await Task.sleep(for: .seconds(5)); if !Task.isCancelled { stream.close() } }
+            defer { grantTimeout.cancel() }
             let frame = try await CodeInstallFrame.read(from: stream)
+            grantTimeout.cancel()
             guard frame.kind == .reverseGrant else { throw CodeFailure("Missing Apple stream authorization.") }
             let grant = try JSONDecoder().decode(CodeDeviceFlowOpen.self, from: frame.payload)
             guard grant.version == 1, grant.endpointID == pending.demand.id, grant.targetDeviceID == binding.deviceID,
                   grant.generation == session.value.generation, grant.leaseToken.count >= 32, grant.leaseToken.count <= 128 else { throw CodeFailure("Apple stream authorization targets a different phone.") }
+            // The authenticated phone still needs time to open its local Apple socket.
+            let endpointTimeout = Task { try? await Task.sleep(for: .seconds(12)); if !Task.isCancelled { stream.close() } }
+            defer { endpointTimeout.cancel() }
             try await stream.write(CodeInstallFrame(.open, payload: JSONEncoder().encode(grant)).encoded())
             guard try await CodeInstallFrame.read(from: stream).kind == .accepted else { throw CodeFailure("The phone rejected the Apple service flow.") }
             guard let completed = flows.removeValue(forKey: proof.flowID), sessions[proof.sessionID] != nil else { throw CodeFailure("Apple stream authorization expired.") }

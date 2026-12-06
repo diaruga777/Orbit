@@ -22,34 +22,50 @@ final class OrbitPhoneConnection: @unchecked Sendable {
     lazy var client = CodeClient.overRPC { [self] request in
         try await rpc("code", request)
     }
-    func offerInstallWindow(seconds: Int) async {
+    func offerInstallWindow(seconds: Int, isAllowed: @escaping @Sendable () async -> Bool = { true }) async {
         let deadline = Date().addingTimeInterval(Double(seconds))
-        while !Task.isCancelled, Date() < deadline, !pairingCode.isEmpty {
+        while !Task.isCancelled, Date() < deadline, !pairingCode.isEmpty, await isAllowed() {
             await syncRoutes()
             let snapshot = savedRoutes
+            let paired = pairingCode
             let generation = peerID
             do {
-                let (_, route) = try await reachableRoute()
+                let (code, route) = try await reachableRoute()
+                let automatic = self.automatic
                 let account = snapshot?.accountPeerID ?? localID
                 let provider: CodeInstallProvider
                 if case .dumbpipe = route { provider = .dumbpipe }
                 else if case .relay = route { provider = .syncthing }
+                else if case .tailscale = route { provider = .tailscale }
                 else { provider = .local }
                 let local = provider == .dumbpipe ? try await OrbitDumbpipe.shared.start() : try transport.identity()
                 let runtime = CodePhoneReverseRuntime(client: client,
-                    identity: try CodeInstallEndpointIdentity(service: (Bundle.main.bundleIdentifier ?? "org.example.orbit.ios") + ".installation"),
+                    identity: try installationIdentity(),
                     accountPeerID: account.isEmpty ? local.description : account, macPeerID: generation,
                     generation: generation, provider: provider, dial: { [self] in
-                        // Every Apple stream uses the currently reachable, independently pinned route.
-                        let (code, route) = try await reachableRoute()
-                        return OrbitInstallStream(authenticatedStream: try await transport.dial(route, expecting: code.deviceID, irohRelay: code.irohRelay, lanProbeTimeout: automatic ? 1.5 : 20))
-                    }, available: { try Task.checkCancellation() }, open: { service, port in
-                        try await OrbitLocalAppleServices.openVerifiedService(service, port: port, interfaces: ["en0", "en1"])
+                        // Open a fresh stream on the route already authenticated by this window.
+                        return OrbitInstallStream(authenticatedStream: try await transport.dial(route, expecting: code.deviceID,
+                            irohRelay: code.irohRelay, lanProbeTimeout: automatic ? 1.5 : 20))
+                    }, available: { [self] in
+                        try Task.checkCancellation()
+                        guard paired == pairingCode, snapshot == savedRoutes, await isAllowed() else { throw CancellationError() }
+                    }, prepareEndpoint: {
+                        let appleRoute = try await OrbitLocalAppleRoute.verified()
+                        OrbitDiagnostics.shared.record("connection", "apple_service_reachable",
+                            ["route": appleRoute.usesLocalDevVPN ? "localdevvpn" : "wifi"])
+                        return { service, port in try await appleRoute.open(service, port: port) }
+                    }, record: { state, error in
+                        if let error, !(error is CancellationError) {
+                            OrbitDiagnostics.shared.error("connection", "forwarding_" + state, error)
+                        }
                     })
-                guard await forwarding.begin(runtime) else { return }
+                guard await forwarding.begin(runtime) else {
+                    try await Task.sleep(for: .seconds(1))
+                    continue
+                }
                 do {
                     if try await runtime.start() {
-                        while !Task.isCancelled, Date() < deadline, snapshot == savedRoutes, generation == peerID, await runtime.isActive {
+                        while !Task.isCancelled, Date() < deadline, snapshot == savedRoutes, paired == pairingCode, await runtime.isActive {
                             try await Task.sleep(for: .seconds(2))
                         }
                     }
@@ -59,6 +75,21 @@ final class OrbitPhoneConnection: @unchecked Sendable {
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
+    func checkInstallConnection() async throws -> Bool {
+        guard !pairingCode.isEmpty else { throw CodeFailure("Connect your Mac first.") }
+        let identity = try installationIdentity()
+        let bindings = try await client.call(CodeRequest(.endpointStatus)).endpointBindings ?? []
+        guard bindings.contains(where: { $0.publicKey == identity.publicKey }) else {
+            throw CodeFailure("Connect and unlock this iPhone, then choose Authorize This Phone in Orbit → More → Mac.")
+        }
+        return try await OrbitLocalAppleRoute.verified().usesLocalDevVPN
+    }
+
+    private func installationIdentity() throws -> CodeInstallEndpointIdentity {
+        guard let bundleID = Bundle.main.bundleIdentifier else { throw CodeFailure("The app identifier is unavailable.") }
+        return try CodeInstallEndpointIdentity(service: bundleID + ".installation")
+    }
+
     func prepareIdentity() async throws {
         let code = try OrbitPairingCode(string: pairingCode)
         let id: DeviceID

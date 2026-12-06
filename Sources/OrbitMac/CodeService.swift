@@ -150,7 +150,12 @@ public actor CodeService {
                 guard let hub = reverseFlows, let peer = authenticatedPeerID, let control = request.reverse else { throw CodeFailure("Phone installation readiness is unavailable.") }
                 switch request.operation {
                 case .endpointReadyBegin: response.reverseChallenge = try await hub.begin(control, peer: peer)
-                case .endpointReadyFinish: response.reverseReadiness = try await hub.finish(control, peer: peer)
+                case .endpointReadyFinish:
+                    let readiness = try await hub.finish(control, peer: peer)
+                    response.reverseReadiness = readiness
+                    if !macUpdating {
+                        Task { try? await overnight.resumeWaitingInstalls(deviceID: readiness.deviceID) }
+                    }
                 case .endpointPoll: response.reverseFlows = try await hub.poll(control, peer: peer)
                 default: await hub.stop(control, peer: peer)
                 }

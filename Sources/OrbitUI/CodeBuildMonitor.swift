@@ -18,6 +18,7 @@ import OrbitCore
     private var monitoringLease: UIBackgroundTaskIdentifier = .invalid
     private var activityProgress = CodeBuildActivityProgress()
     private var hasConfirmedStatus = false
+    private var startingPhoneInstall = false
     private let activity: any CodeBuildActivityReporting
     private let background: any CodeBuildBackgroundMonitoring
     private let isActive: @MainActor () -> Bool
@@ -30,6 +31,13 @@ import OrbitCore
     private var handoffKey: String { "Code.installHandoff." + peer }
     private var didHandOff: Bool { job.map { defaults.string(forKey: handoffKey) == $0.id } ?? false }
     private var activeJobKey: String { "Code.activeJob." + peer }
+    public var canForwardInBackground: Bool {
+        guard peer == peerID() else { return false }
+        let hasWindow = background.isRunning || monitoringLease != .invalid || lease != .invalid
+        if isStarting { return startingPhoneInstall && hasWindow }
+        guard let job, job.shouldMonitorInBackground, !didHandOff else { return false }
+        return hasWindow && (job.title.hasPrefix("Build & Install · ") || job.title.hasPrefix("Build & Run · "))
+    }
     public var fraction: Double { job.map { activityProgress.fraction(for: $0) } ?? 0 }
     public func fraction(for value: CodeJob) -> Double {
         guard let job, job.id == value.id else { return CodeBuildActivityProgress(value).fraction(for: value) }
@@ -70,6 +78,7 @@ import OrbitCore
     public func begin(title: String, phoneInstall: Bool = false) throws {
         guard !isStarting, job?.state != .running else { throw CodeFailure("A build is already running. Wait for it or cancel it first.") }
         self.title = title; peer = peerID(); job = nil; isStarting = true
+        startingPhoneInstall = phoneInstall
         activityProgress = CodeBuildActivityProgress(); hasConfirmedStatus = false
         disconnected = false
         defaults.removeObject(forKey: handoffKey)

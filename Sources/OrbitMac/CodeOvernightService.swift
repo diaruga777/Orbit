@@ -91,6 +91,14 @@ public actor CodeOvernightService {
         }
         return job
     }
+    func resumeWaitingInstalls(deviceID: String) async throws {
+        try await recover()
+        for job in store.jobs() where job.target.deviceID == deviceID && job.state == .waitingForPhone {
+            guard let artifact = job.artifact, artifact.bundleID != phoneBundleID,
+                  !job.needsInstallReconciliation, workers[job.id] == nil else { continue }
+            workers[job.id] = Task { await self.install(job.id) }
+        }
+    }
     public func acknowledgeInstall(_ id: String, token: String?) async throws -> CodeJob? {
         guard let original = store.jobs().first(where: { $0.id == id }) else { return nil }
         guard let pending = original.installHandoff, pending.token == token else { throw CodeFailure("This update is no longer ready to install. Refresh the build status.") }

@@ -142,6 +142,7 @@ import OrbitWire
             environment.builds.activated()
             let project = CodeWorkspaceController(environment: environment)
             project.tabBarItem = UITabBarItem(title: "Project", image: UIImage(systemName: "curlybraces"), tag: 0)
+            buildMonitor = environment.builds
             let apps = UINavigationController(rootViewController: OrbitTargetsController(connection: connection, monitor: environment.builds))
             apps.tabBarItem = UITabBarItem(title: "Apps", image: UIImage(systemName: "apps.iphone"), tag: 2)
             let refreshController = CodeRefreshController()
@@ -260,6 +261,7 @@ import OrbitWire
     }
     private var expirySync: Task<Void, Never>?
     private var readiness: Task<Void, Never>?
+    private weak var buildMonitor: CodeBuildMonitor?
     private var scriptSync: Task<Void, Never>?
     private var diagnosticSync: Task<Void, Never>?
     func sceneDidBecomeActive(_ scene: UIScene) {
@@ -291,7 +293,13 @@ import OrbitWire
             }
         }
         readiness?.cancel()
-        readiness = Task { await connection.offerInstallWindow(seconds: 3600) }
+        let canOfferReadiness: @MainActor @Sendable () -> Bool = { [weak self, weak scene] in
+            guard let scene, scene.activationState != .unattached else { return false }
+            return scene.activationState != .background || self?.buildMonitor?.canForwardInBackground == true
+        }
+        readiness = Task { [connection] in
+            await connection.offerInstallWindow(seconds: 3600) { await canOfferReadiness() }
+        }
         Task {
             if let readiness = try? await CodeRefreshEngine.shared.readiness() { _ = try? await connection.rpc("phone_setup_status", readiness) }
         }
@@ -309,7 +317,17 @@ import OrbitWire
         }
     }
     func sceneWillResignActive(_ scene: UIScene) { diagnosticSync?.cancel(); diagnosticSync = nil; scriptSync?.cancel(); scriptSync = nil; OrbitAppletBackground.shared.background() }
-    func sceneDidEnterBackground(_ scene: UIScene) { OrbitDiagnostics.shared.record("lifecycle", "background"); expirySync?.cancel(); expirySync = nil; Task { await OrbitExpiryNotifications.shared.update() }; scriptSync?.cancel(); scriptSync = nil; readiness?.cancel(); readiness = nil; OrbitAppDelegate.requestWindow() }
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        OrbitDiagnostics.shared.record("lifecycle", "background")
+        expirySync?.cancel(); expirySync = nil
+        Task { await OrbitExpiryNotifications.shared.update() }
+        scriptSync?.cancel(); scriptSync = nil
+        if buildMonitor?.canForwardInBackground != true {
+            readiness?.cancel()
+            readiness = nil
+        }
+        OrbitAppDelegate.requestWindow()
+    }
 
 }
 @MainActor final class OrbitConnectionController: UITableViewController {

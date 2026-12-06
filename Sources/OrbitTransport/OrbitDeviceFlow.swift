@@ -43,52 +43,93 @@ public actor OrbitLocalAppleServices {
         guard let endpoint = endpoints[id], Self.owns(endpoint.numericHost) else { throw CodeFailure("The phone’s development service changed. Reconnect before installing.") }
         return try await OrbitDeviceSocket.connect(host: endpoint.numericHost, port: endpoint.port)
     }
-    /// Ports come only from the authenticated, enrolled Mac Apple-helper
-    /// demand. Resolve no host from the wire; connect back to this Wi-Fi device.
-    public static func openVerifiedService(_ service: CodeAppleStreamService, port: UInt16, interfaces: Set<String>) async throws -> any CodeDeviceFlowSocket {
-        guard service.permits(port: port) else { throw CodeFailure("Unexpected Apple service port.") }
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { throw CodeFailure("The phone’s Wi-Fi address is unavailable.") }; defer { freeifaddrs(list) }
-        var current = list, hosts: [String] = []
-        while let entry = current {
-            defer { current = entry.pointee.ifa_next }
-            guard interfaces.contains(String(cString: entry.pointee.ifa_name)), entry.pointee.ifa_flags & UInt32(IFF_UP) != 0,
-                  let address = entry.pointee.ifa_addr, [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family)) else { continue }
-            var numeric = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(address, socklen_t(address.pointee.sa_len), &numeric, socklen_t(numeric.count), nil, 0, NI_NUMERICHOST) == 0 {
-                let host = String(cString: numeric)
-                if !hosts.contains(host) { if address.pointee.sa_family == UInt8(AF_INET) { hosts.insert(host, at: 0) } else { hosts.append(host) } }
+    private static func owns(_ host: String) -> Bool {
+        OrbitLocalAppleRoute.addresses().contains { $0.host == host }
+    }
+}
+
+/// A phone-local route selected before advertising readiness. It is reused for
+/// all Apple services in that session. The paired Mac supplies only the typed port.
+public struct OrbitLocalAppleRoute: Equatable, Sendable {
+    struct Address: Equatable, Sendable {
+        let interface: String
+        let host: String
+        let ipv4: Bool
+    }
+
+    let address: Address
+    let vpnPeer: String?
+    public var usesLocalDevVPN: Bool { vpnPeer != nil }
+
+    public static func verified() async throws -> Self {
+        try await OrbitInstallNetwork.requireWiFi()
+        for route in candidates(addresses: addresses()) {
+            try Task.checkCancellation()
+            if let probe = try? await route.connect(port: 62078, timeout: 2) {
+                probe.close()
+                return route
             }
         }
-        for host in hosts.prefix(2) where owns(host) {
-            try Task.checkCancellation()
-            if let socket = try? await OrbitDeviceSocket.connect(host: host, port: port) { return socket }
-        }
-        throw CodeFailure("This phone’s Apple development service is unavailable.")
+        try Task.checkCancellation()
+        throw CodeFailure("Can’t reach this iPhone’s Apple install service. Connect LocalDevVPN, then reopen Orbit.")
     }
-    private static func owns(_ host: String) -> Bool {
-        // Only assigned numeric addresses; never resolve DNS or use a claimed
-        // Tailscale prefix as proof of device identity or Wi-Fi association.
+
+    static func candidates(addresses: [Address]) -> [Self] {
+        // Restrict the optional peer to LocalDevVPN’s default route, with its
+        // current or legacy interface address assigned to a tunnel on this phone.
+        let tunnel = addresses.filter {
+            $0.ipv4 && $0.interface.hasPrefix("utun") && ["10.7.1.1", "10.7.0.2"].contains($0.host)
+        }.map { Self(address: $0, vpnPeer: "10.7.0.1") }
+        let wifi = addresses.filter { ["en0", "en1"].contains($0.interface) }
+        return Array(tunnel.prefix(1)) + (wifi.filter(\.ipv4) + wifi.filter { !$0.ipv4 }).prefix(4)
+            .map { Self(address: $0, vpnPeer: nil) }
+    }
+
+    public func open(_ service: CodeAppleStreamService, port: UInt16) async throws -> any CodeDeviceFlowSocket {
+        guard service.permits(port: port) else { throw CodeFailure("Unexpected Apple service port.") }
+        return try await connect(port: port, timeout: 4)
+    }
+
+    private func connect(port: UInt16, timeout: TimeInterval) async throws -> OrbitDeviceSocket {
+        guard Self.addresses().contains(address) else {
+            throw CodeFailure("The phone’s Apple install route changed.")
+        }
+        let parameters = NWParameters.tcp
+        if vpnPeer != nil {
+            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address.host), port: .any)
+            parameters.requiredInterfaceType = .other
+        }
+        return try await OrbitDeviceSocket.connect(host: vpnPeer ?? address.host, port: port, parameters: parameters, timeout: timeout)
+    }
+
+    fileprivate static func addresses() -> [Address] {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return false }; defer { freeifaddrs(list) }
-        var item = list
-        while let entry = item {
-            defer { item = entry.pointee.ifa_next }
+        guard getifaddrs(&list) == 0 else { return [] }
+        defer { freeifaddrs(list) }
+        var current = list
+        var result: [Address] = []
+        while let entry = current {
+            defer { current = entry.pointee.ifa_next }
             guard entry.pointee.ifa_flags & UInt32(IFF_UP) != 0, let address = entry.pointee.ifa_addr,
                   [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family)) else { continue }
             var numeric = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(address, socklen_t(address.pointee.sa_len), &numeric, socklen_t(numeric.count), nil, 0, NI_NUMERICHOST) == 0,
-               String(cString: numeric) == host { return true }
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &numeric, socklen_t(numeric.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let candidate = Address(interface: String(cString: entry.pointee.ifa_name), host: String(cString: numeric),
+                                    ipv4: address.pointee.sa_family == UInt8(AF_INET))
+            if !result.contains(candidate) { result.append(candidate) }
         }
-        return false
+        return result
     }
 }
+
 private final class OrbitDeviceSocket: CodeDeviceFlowSocket, @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "Orbit.Code.DeviceSocket")
-    private init(host: String, port: UInt16) { connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp) }
-    static func connect(host: String, port: UInt16) async throws -> OrbitDeviceSocket {
-        let socket = OrbitDeviceSocket(host: host, port: port)
+    private init(host: String, port: UInt16, parameters: NWParameters) {
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: parameters)
+    }
+    static func connect(host: String, port: UInt16, parameters: NWParameters = .tcp, timeout: TimeInterval = 5) async throws -> OrbitDeviceSocket {
+        let socket = OrbitDeviceSocket(host: host, port: port, parameters: parameters)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let completion = DeviceSocketCompletion()
@@ -104,7 +145,7 @@ private final class OrbitDeviceSocket: CodeDeviceFlowSocket, @unchecked Sendable
                     }
                 }
                 socket.connection.start(queue: socket.queue)
-                socket.queue.asyncAfter(deadline: .now() + 5) {
+                socket.queue.asyncAfter(deadline: .now() + timeout) {
                     guard completion.claim() else { return }; socket.connection.stateUpdateHandler = nil; socket.close()
                     continuation.resume(throwing: CodeFailure("The phone’s development service timed out."))
                 }

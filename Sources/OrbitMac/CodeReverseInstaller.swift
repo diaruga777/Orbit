@@ -30,11 +30,15 @@ public struct CodeReverseInstaller: CodeArtifactInstalling {
         let token: UUID
         do { token = try await lock.acquire(artifact.target.deviceID) } catch { return CodeArtifactInstallResult(state: .cancelled) }
         defer { Task { await lock.release(artifact.target.deviceID, token: token) } }
+        guard artifact.bundleID != configuration.forwarderBundleID else {
+            return CodeArtifactInstallResult(state: .waitingForPhone, error: CodeOvernightError(.transport, stage: "proxy.selfUpdate",
+                recovery: "Connect your iPhone to Xcode by cable or on the same Wi-Fi to finish updating Orbit."))
+        }
         let readiness: CodeReverseReadiness
         do { readiness = try await configuration.hub.readiness(deviceID: artifact.target.deviceID) }
-        catch { return CodeArtifactInstallResult(state: .waitingForPhone, error: CodeOvernightError(.transport, stage: "proxy.readiness", recovery: "The build is ready. This phone needs an active authorized connection to install it.")) }
-        guard artifact.bundleID != configuration.forwarderBundleID else {
-            return CodeArtifactInstallResult(state: .failed, error: CodeOvernightError(.unsupported, stage: "proxy.selfUpdate", recovery: "Orbit needs an independent Apple device connection to update itself."))
+        catch {
+            return CodeArtifactInstallResult(state: .waitingForPhone, error: CodeOvernightError(.transport, stage: "proxy.readiness",
+                recovery: "Open Orbit on your iPhone. For remote installs, run the check in More → Remote builds."))
         }
         var started = false
         do {
@@ -103,7 +107,10 @@ public struct CodeReverseInstaller: CodeArtifactInstalling {
         case .identity: recovery = "The Apple device identity changed. Authorize this phone again on your Mac."
         case .locked: recovery = "Unlock this phone, then retry installation."
         case .signing: recovery = "Check the app’s development signing and provisioning on your Mac."
-        case .transport: recovery = "The build is ready. Reconnect this phone to retry or confirm installation."
+        case .transport:
+            recovery = state == .unknownCompletion
+                ? "Reconnect your iPhone so Orbit can confirm whether this build installed."
+                : "The Apple install connection dropped. Keep Orbit open and run the check in More → Remote builds."
         default: recovery = "Installation couldn’t be confirmed. Check Mac diagnostics before retrying."
         }
         return CodeArtifactInstallResult(state: state, error: CodeOvernightError(kind, stage: "proxy." + reply.stage, recovery: recovery), connectionDescription: description)
@@ -120,7 +127,12 @@ public struct CodeFallbackInstaller: CodeArtifactInstalling {
         let first = await native.install(artifact, app: app, process: process, recordRoute: recordRoute)
         guard first.state == .waitingForPhone, first.error?.kind == .transport, !Task.isCancelled else { return first }
         let fallback = await remote.install(artifact, app: app, process: process, recordRoute: recordRoute)
-        if fallback.error?.stage == "proxy.readiness", first.error?.code == 4016 { return first }
+        if fallback.error?.stage == "proxy.readiness", var error = first.error, error.code == 4016,
+           let guidance = fallback.error?.recovery {
+            // Keep the Apple error in diagnostics while surfacing remote recovery.
+            error.recovery = guidance
+            return CodeArtifactInstallResult(state: .waitingForPhone, error: error)
+        }
         return fallback
     }
 }

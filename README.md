@@ -291,7 +291,13 @@ CLI configuration remains available for automation in [Pipes](docs/pipes.md).
 
 For native USB/Wi-Fi deployment, you can use only the Mac client and CLI/MCP and skip installing the Orbit iOS client, leaving all three free-account app slots available for your own apps. The iOS client adds source editing, remote control and phone-side forwarding.
 
-You can build/install through Xcode's native USB or Wi-Fi connection without an iPhone control app being awake. Remote-control reachability and Apple installation reachability are different: putting both devices on a tailnet alone does not make CoreDevice discover the phone. Orbit includes a separate bounded forwarding path for remote installations; see [remote installation limits](docs/architecture.md#remote-installation).
+Xcode can install over USB or its native Wi-Fi connection while Orbit is closed on your iPhone. Away from home, Orbit forwards the signed build through a separate connection to Apple’s install service on the phone.
+
+1. While Xcode can reach your unlocked iPhone, open **More → Mac → Authorize This Phone** in Orbit.
+2. With the remote Mac connection synced, open **More → Remote builds → Check Installation**. If Apple’s service is unreachable on Wi-Fi, connect [LocalDevVPN](https://apps.apple.com/app/id6755608044) with its default settings, then return to Orbit and check again. LocalDevVPN owns this VPN profile. If iOS disconnects Tailscale when you connect LocalDevVPN, use Automatic (iroh) or a private relay for the Mac connection.
+3. Keep Orbit open while the Mac installs. When readiness returns, the Mac retries a waiting build using the compiled artifact. Updating Orbit itself still uses Xcode’s independent connection.
+
+See [remote installation](docs/architecture.md#remote-installation) for how the Mac verifies an install.
 
 ## Build apps on this Mac
 

@@ -151,8 +151,9 @@ Phone snapshots persist separately from the original pairing and sync on activat
 and every ten seconds while active. Offline phones retain their last authenticated
 snapshot until reachable again; updated routes replace retired routes after sync.
 No new trust window or public identity lookup substitutes for authentication.
-Phone forwarding renews readiness after snapshot changes or expired leases and
-resolves the current pinned route for each separate Apple stream, including iroh.
+Phone forwarding renews readiness after snapshot changes, expired leases or loss
+of the pinned route. Each Apple service uses a fresh stream on the route
+authenticated for that window, including iroh.
 
 `OrbitToolInstaller` runs the upstream Homebrew/xcodes installer through a private
 pseudo-terminal inside the wizard. It installs missing full Xcode and Python,
@@ -287,7 +288,10 @@ Profile refresh is scoped to the selected automatic-signing team, bundle identif
 A control pipe by itself does not expose Apple's installation services. Native deployment uses the Mac's existing Xcode/CoreDevice USB or Wi-Fi connection. The optional remote path:
 
 1. Enrolls the physical phone while that native Apple connection can verify its private installation key through its own Orbit app container.
-2. Lets the phone advertise short-lived readiness while Orbit runs.
+2. Checks physical Wi-Fi and probes the phone’s Lockdown socket before advertising
+   short-lived readiness. It can use a phone-owned Wi-Fi address or the default
+   on-device LocalDevVPN peer via a matching tunnel source address. The chosen
+   local route is reused for the session’s service sockets.
 3. Opens a fresh phone-initiated, authenticated stream for each bounded Apple service demand.
 4. Restricts forwarding to Lockdown and authenticated dynamic AFC/Installation Proxy ports on that phone's own interfaces.
 5. Uses the Mac's existing selected pairing record through the bundled helper, pins the paired device certificate, validates UDID, installs the retained signed artifact, and reads back exact bundle/version/build.
@@ -305,7 +309,13 @@ Mac rebuilds, source editing, catalog reads and compilation-only jobs remain
 available. This preflight does not prove Apple-service availability or confirmed
 installation, and network changes after acceptance still use existing recovery.
 
-The iOS client offers readiness in the foreground and requests BGProcessing windows for later attempts. iOS decides whether and when a background window runs; expiry, lock state, Wi-Fi policy and Apple's device services can prevent installation. Artifacts remain waiting, and uncertain completion is reconciled before retry. The inherited implementation has synthetic Apple/TLS/relay coverage; **the standalone Orbit extraction has not been accepted on a physical phone or a free Personal Team in CI**. Do not infer those results from simulator builds.
+The installation check in More reports authorization and socket reachability.
+The Mac pins the device certificate and reads the exact installed revision
+during actual installation. The iOS client offers readiness in the foreground,
+during an active build’s existing background execution window, and in scheduled
+BGProcessing windows when iOS grants them. A new authenticated readiness lease
+requeues that device’s waiting artifacts. Uncertain installs still require
+readback before retry. The inherited implementation has synthetic Apple/TLS/relay coverage; **the standalone Orbit extraction has not been accepted on a physical phone or a free Personal Team in CI**. Do not infer those results from simulator builds.
 
 ## Known boundaries
 

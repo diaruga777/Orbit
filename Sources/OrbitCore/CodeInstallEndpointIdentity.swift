@@ -7,6 +7,7 @@ import Security
 /// authenticated connection to the selected physical device, not a claimed UDID.
 public final class CodeInstallEndpointIdentity: @unchecked Sendable {
     private let key: P256.Signing.PrivateKey
+    init(key: P256.Signing.PrivateKey) { self.key = key }
     public var publicKey: Data { key.publicKey.x963Representation }
     public init(service: String, accessGroup: String? = nil) throws {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,

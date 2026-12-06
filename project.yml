@@ -37,6 +37,7 @@ targets:
           - $(PRODUCT_BUNDLE_IDENTIFIER).overnight-builds
           - $(PRODUCT_BUNDLE_IDENTIFIER).refresh-builds
           - $(PRODUCT_BUNDLE_IDENTIFIER).applet-poll
+          - $(PRODUCT_BUNDLE_IDENTIFIER).install-status.*
         UIBackgroundModes: [processing, fetch]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

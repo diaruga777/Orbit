@@ -3,6 +3,7 @@ import CryptoKit
 import Darwin
 @testable import OrbitCore
 @testable import OrbitMac
+@testable import OrbitTransport
 
 final class CodeReverseFlowTests: XCTestCase {
     private func fixture(clock: ReverseClock = ReverseClock()) -> (CodeReverseFlowHub, P256.Signing.PrivateKey, CodeEndpointBinding) {
@@ -58,6 +59,66 @@ final class CodeReverseFlowTests: XCTestCase {
         do { try await hub.accept(proof, stream: replay.0, peer: "account"); XCTFail("replayed physical proof") } catch {}
         replay.0.close(); replay.1.close()
     }
+    func testEndpointOpeningDoesNotShareTheGrantDeadline() async throws {
+        let (hub, key, binding) = fixture()
+        let ready = try await ready(hub, key: key, binding: binding)
+        let pending = Task { try await hub.open(readiness: ready, service: .lockdown, port: 62078) }
+        let demand = try await demand(hub, ready: ready)
+        let (mac, phone) = ReverseTestStream.pair()
+        defer { mac.close(); phone.close(); pending.cancel() }
+        let serving = Task {
+            try await CodeReversePhoneFlow.serve(demand: demand, readiness: ready, accountPeerID: "account", macPeerID: "mac",
+                identityKey: key.publicKey.x963Representation, sign: { try self.sign($0, key: key) }, stream: phone,
+                available: {}, openEndpoint: { _, _ in
+                    try await Task.sleep(for: .milliseconds(5200))
+                    return ReverseEchoSocket()
+                })
+        }
+        defer { serving.cancel() }
+        let frame = try await CodeInstallFrame.read(from: mac)
+        let proof = try JSONDecoder().decode(CodeReverseStreamProof.self, from: frame.payload)
+        try await hub.accept(proof, stream: mac, peer: "account")
+        let socket = try await pending.value
+        try await socket.halfClose()
+        _ = try await socket.read(maximum: 1)
+        try await serving.value
+        socket.close()
+    }
+
+    func testAuthorizedPhoneDoesNotAdvertiseReadinessWhenItsAppleServiceIsUnreachable() async throws {
+        let (_, key, binding) = fixture()
+        let client = CodeClient { request in
+            let operation = try JSONDecoder().decode(CodeRequest.self, from: request).operation
+            XCTAssertEqual(operation, .endpointStatus)
+            var response = CodeResponse(); response.endpointBindings = [binding]
+            return try JSONEncoder().encode(response)
+        }
+        let runtime = CodePhoneReverseRuntime(client: client, identity: CodeInstallEndpointIdentity(key: key),
+            accountPeerID: "account", macPeerID: "mac", generation: "g", provider: .dumbpipe,
+            dial: { XCTFail("Readiness must precede a stream"); throw CancellationError() },
+            available: {}, prepareEndpoint: { throw CodeFailure("Apple service unavailable") })
+        do {
+            _ = try await runtime.start()
+            XCTFail("The enrolled phone could not reach the Apple service")
+        } catch { XCTAssertEqual(error.localizedDescription, "Apple service unavailable") }
+        let active = await runtime.isActive
+        XCTAssertFalse(active)
+    }
+
+    func testLocalAppleRoutesOnlyUsePhoneWiFiAndDefaultLocalDevVPNInterfaces() {
+        typealias Address = OrbitLocalAppleRoute.Address
+        let routes = OrbitLocalAppleRoute.candidates(addresses: [
+            Address(interface: "en0", host: "10.7.1.1", ipv4: true),
+            Address(interface: "utun0", host: "100.100.1.2", ipv4: true),
+            Address(interface: "lo0", host: "127.0.0.1", ipv4: true),
+            Address(interface: "utun1", host: "10.7.1.1", ipv4: true),
+            Address(interface: "en0", host: "fe80::123%en0", ipv4: false),
+        ])
+        XCTAssertEqual(routes.map(\.address.interface), ["utun1", "en0", "en0"])
+        XCTAssertEqual(routes.first?.vpnPeer, "10.7.0.1")
+        XCTAssertEqual(routes.map(\.usesLocalDevVPN), [true, false, false])
+    }
+
     func testDifferentPhoneKeyCannotOpenAppleSocketEvenWithSharedAccount() async throws {
         let (hub, key, binding) = fixture(); let ready = try await ready(hub, key: key, binding: binding)
         let pending = Task { try await hub.open(readiness: ready, service: .installation, port: 32101) }
