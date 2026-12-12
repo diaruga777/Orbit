@@ -5,6 +5,41 @@ import OrbitWire
 @testable import OrbitTransport
 
 final class OrbitRPCDeliveryTests: XCTestCase {
+    func testDirectDeadlineCancelsNativeWaitAndKeepsEndpointUsable() async throws {
+        let alpn = Data("deadline-test".utf8)
+        let server = try await Endpoint.bind(options: .init(preset: presetMinimal(), alpns: [alpn]))
+        let client = try await Endpoint.bind(options: .init(preset: presetMinimal()))
+        // Bound a regression even if the native future ignores cancellation.
+        let safety = Task {
+            try await Task.sleep(for: .seconds(5))
+            try await client.close()
+            try await server.close()
+        }
+        defer { safety.cancel() }
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            _ = try await IrohDirectConnection.connect(from: client,
+                to: EndpointAddr(id: server.id(), relayUrl: nil, addresses: ["127.0.0.1:1"]),
+                alpn: alpn, timeout: .milliseconds(200))
+            XCTFail("An unused UDP port cannot complete a handshake")
+        } catch is IrohDirectConnection.Unavailable {}
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(2))
+        async let outbound = IrohDirectConnection.connect(from: client, to: server.addr(), alpn: alpn)
+        let next = await server.acceptNext()
+        let inbound = try await IrohDirectConnection.accept(XCTUnwrap(next), alpn: alpn)
+        let connected = try await outbound
+        let waiting = clock.now
+        do {
+            _ = try await IrohDirectConnection.within(.milliseconds(200)) { try await inbound.acceptBi() }
+            XCTFail("No stream was opened")
+        } catch is IrohDirectConnection.Unavailable {}
+        XCTAssertLessThan(waiting.duration(to: clock.now), .seconds(2))
+        XCTAssertNil(connected.closeReason())
+        try await client.close()
+        try await server.close()
+    }
+
     func testRelayHintBootstrapsDirectConnectionWithoutEndpointDiscovery() async throws {
         guard ProcessInfo.processInfo.environment["ORBIT_TEST_IROH_RELAY"] == "1" else {
             throw XCTSkip("Set ORBIT_TEST_IROH_RELAY=1 to exercise a public relay with temporary endpoints.")

@@ -1,0 +1,88 @@
+--- IrohLib.swift
++++ IrohLib.swift
+@@ -318,3 +318,3 @@
+         case CALL_CANCELLED:
+-            fatalError("Cancellation not supported yet")
++            throw CancellationError()
+
+@@ -704,2 +704,3 @@
+             freeFunc: ffi_iroh_ffi_rust_future_free_u64,
++            cancelFunc: { ffi_iroh_ffi_rust_future_cancel_u64($0) },
+             liftFunc: FfiConverterTypeConnection_lift,
+@@ -1512,2 +1513,3 @@
+             freeFunc: ffi_iroh_ffi_rust_future_free_u64,
++            cancelFunc: { ffi_iroh_ffi_rust_future_cancel_u64($0) },
+             liftFunc: FfiConverterTypeBiStream_lift,
+@@ -1631,2 +1633,3 @@
+             freeFunc: ffi_iroh_ffi_rust_future_free_u64,
++            cancelFunc: { ffi_iroh_ffi_rust_future_cancel_u64($0) },
+             liftFunc: FfiConverterTypeBiStream_lift,
+@@ -2192,2 +2195,3 @@
+             freeFunc: ffi_iroh_ffi_rust_future_free_u64,
++            cancelFunc: { ffi_iroh_ffi_rust_future_cancel_u64($0) },
+             liftFunc: FfiConverterTypeConnection_lift,
+@@ -3705,2 +3709,3 @@
+             freeFunc: ffi_iroh_ffi_rust_future_free_u64,
++            cancelFunc: { ffi_iroh_ffi_rust_future_cancel_u64($0) },
+             liftFunc: FfiConverterTypeAccepting_lift,
+@@ -9342,2 +9347,15 @@
+
++// Cancellation can race the final poll. Disarm before completing or freeing
++// the handle so a delayed cancellation handler never touches a released future.
++private final class IrohFutureCancellation: @unchecked Sendable {
++    private let lock = NSLock()
++    private var armed = true
++
++    func cancel(_ action: () -> Void) {
++        lock.withLock { if armed { action() } }
++    }
++
++    func disarm() { lock.withLock { armed = false } }
++}
++
+ fileprivate func uniffiRustCallAsync<F, T>(
+@@ -9347,2 +9365,3 @@
+     freeFunc: (UInt64) -> (),
++    cancelFunc: (@Sendable (UInt64) -> Void)? = nil,
+     liftFunc: (F) throws -> T,
+@@ -9357,15 +9376,28 @@
+     }
+-    var pollResult: Int8;
+-    repeat {
+-        pollResult = await withUnsafeContinuation {
+-            pollFunc(
+-                rustFuture,
+-                { handle, pollResult in
+-                    uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
+-                },
+-                uniffiContinuationHandleMap.insert(obj: $0)
+-            )
+-        }
+-    } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
++    func pollUntilReady() async {
++        var pollResult: Int8;
++        repeat {
++            pollResult = await withUnsafeContinuation {
++                pollFunc(
++                    rustFuture,
++                    { handle, pollResult in
++                        uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
++                    },
++                    uniffiContinuationHandleMap.insert(obj: $0)
++                )
++            }
++        } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
++    }
++    if let cancelFunc {
++        let cancellation = IrohFutureCancellation()
++        await withTaskCancellationHandler {
++            await pollUntilReady()
++        } onCancel: {
++            cancellation.cancel { cancelFunc(rustFuture) }
++        }
++        cancellation.disarm()
++    } else {
++        await pollUntilReady()
++    }
+
+     return try liftFunc(makeRustCall(

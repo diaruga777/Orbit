@@ -22,6 +22,20 @@ public enum IrohDirectConnection {
         }
     }
 
+    public static func accept(_ incoming: Incoming, alpn: Data) async throws -> Connection {
+        try await within(.seconds(10)) {
+            let connection = try await incoming.accept().connect()
+            do {
+                guard connection.alpn() == alpn else { throw Unavailable() }
+                try await awaitDirect(connection)
+                return connection
+            } catch {
+                try? connection.close(errorCode: 0, reason: Data())
+                throw error
+            }
+        }
+    }
+
     public static func awaitDirect(_ connection: Connection) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(4)

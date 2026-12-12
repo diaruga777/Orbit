@@ -5,9 +5,25 @@ OUT="${1:?Give the output Swift package path.}"
 PATCH="$SCRIPTS/iroh-direct.patch"
 REVISION=5e451092dba0c1a09ee83ff6e5be37b1152a5c58
 VERSION=1.1.0
-STAMP="$(cat "$PATCH" "$SCRIPTS/IrohDirectPackage.swift" "$SCRIPTS/IrohDirectConnection.swift" "$SCRIPTS/stage_iroh_frameworks.py" | shasum -a 256 | cut -d ' ' -f 1) $REVISION"
+STAMP="$(cat "$SCRIPTS/uniffi-cancellation.patch" "$PATCH" "$SCRIPTS/IrohDirectPackage.swift" "$SCRIPTS/IrohDirectConnection.swift" "$SCRIPTS/stage_iroh_frameworks.py" | shasum -a 256 | cut -d ' ' -f 1) $REVISION"
 if [[ "${IROH_DIRECT_TEST:-0}" != 1 && -f "$OUT/Iroh.xcframework/Info.plist" &&
       -f "$OUT/.version" && "$(cat "$OUT/.version")" == "$STAMP" ]]; then
+  exit 0
+fi
+# Upgrade the pinned, already direct-only package without rebuilding Rust.
+# Never reuse a binary across a native policy, target or revision change.
+NATIVE="$(cat "$PATCH" "$SCRIPTS/IrohDirectPackage.swift" "$SCRIPTS/stage_iroh_frameworks.py" | shasum -a 256 | cut -d ' ' -f 1)"
+SWIFT="$OUT/Sources/IrohLib"
+if [[ "${IROH_DIRECT_TEST:-0}" != 1 && -f "$OUT/Iroh.xcframework/Info.plist" &&
+      -f "$OUT/.version" && "$(cat "$OUT/.version")" == "5c4ac7c2d3ada96bbcb0210e47356ec5528740a80abdd1014a25c6b2f661b9ab $REVISION" &&
+      "$NATIVE" == d20232495e6aad9645621a7d0b4ada61663cc396badd36e45b67d77c71a12015 ]]; then
+  [[ "${2:-}" != --check ]] || exit 0
+  SCRATCH="$(mktemp -d "$OUT/.upgrade.XXXXXX")"
+  trap 'rm -rf "$SCRATCH"' EXIT
+  patch -s -o "$SCRATCH/IrohLib.swift" "$SWIFT/IrohLib.swift" < "$SCRIPTS/uniffi-cancellation.patch"
+  cp "$SCRIPTS/IrohDirectConnection.swift" "$SWIFT/"
+  mv "$SCRATCH/IrohLib.swift" "$SWIFT/"
+  printf '%s\n' "$STAMP" > "$OUT/.version"
   exit 0
 fi
 [[ "${2:-}" != --check ]] || exit 1
@@ -63,7 +79,7 @@ unzip -q "$SCRATCH/headers.zip" 'Iroh.xcframework/macos-arm64/Headers/*' -d "$SC
 HEADERS="$SCRATCH/Iroh.xcframework/macos-arm64/Headers"
 PACKAGE="$SCRATCH/package"
 mkdir -p "$PACKAGE/Sources/IrohLib"
-cp "$FFI/IrohLib/Sources/IrohLib/IrohLib.swift" "$PACKAGE/Sources/IrohLib/"
+patch -s -o "$PACKAGE/Sources/IrohLib/IrohLib.swift" "$FFI/IrohLib/Sources/IrohLib/IrohLib.swift" < "$SCRIPTS/uniffi-cancellation.patch"
 cp "$FFI/LICENSE-APACHE" "$FFI/LICENSE-MIT" "$PACKAGE/"
 cp "$SCRIPTS/IrohDirectPackage.swift" "$PACKAGE/Package.swift"
 cp "$SCRIPTS/IrohDirectConnection.swift" "$PACKAGE/Sources/IrohLib/"

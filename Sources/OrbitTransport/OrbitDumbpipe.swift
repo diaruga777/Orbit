@@ -87,7 +87,8 @@ public actor OrbitDumbpipe {
         guard let connection else { throw IrohDirectConnection.Unavailable() }
         do {
             try Task.checkCancellation()
-            return OrbitIrohStream(connection: connection, stream: try await connection.openBi())
+            let stream = try await IrohDirectConnection.within(.seconds(5)) { try await connection.openBi() }
+            return OrbitIrohStream(connection: connection, stream: stream)
         } catch {
             try? connection.close(errorCode: 0, reason: Data())
             throw error
@@ -98,12 +99,20 @@ public actor OrbitDumbpipe {
         while let incoming = await endpoint.acceptNext() {
             Task {
                 do {
-                    let accepting = try await incoming.accept()
-                    guard try await accepting.alpn() == Self.alpn else { return }
-                    let connection = try await accepting.connect()
-                    try await IrohDirectConnection.awaitDirect(connection)
-                    let peer = try DeviceID(bytes: connection.remoteId().toBytes())
-                    let stream = OrbitIrohStream(connection: connection, stream: try await connection.acceptBi())
+                    let connection = try await IrohDirectConnection.accept(incoming, alpn: Self.alpn)
+                    let watch = IrohDirectConnection.stopOnPathLoss(connection)
+                    defer { watch.cancel() }
+                    let peer: DeviceID
+                    let stream: OrbitIrohStream
+                    do {
+                        peer = try DeviceID(bytes: connection.remoteId().toBytes())
+                        let first = try await IrohDirectConnection.within(.seconds(10)) { try await connection.acceptBi() }
+                        stream = OrbitIrohStream(connection: connection, stream: first)
+                        watch.cancel()
+                    } catch {
+                        try? connection.close(errorCode: 0, reason: Data())
+                        throw error
+                    }
                     await handler(OrbitAcceptedPeer(stream: stream, device: peer, remoteDescription: "dumbpipe"))
                 } catch { }
             }
