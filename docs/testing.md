@@ -6,6 +6,16 @@
 
 To exercise the packaged entry point, run a **review** bundle’s `Contents/MacOS/OrbitMacApp --prepare-setup` with an isolated absolute `ORBIT_HOME` and a temporary projects folder in its setup fixture. Inspect `setup.json` and `config.json`. A canonical installed app uses its embedded state root. For physical acceptance on a fresh Mac, run `./scripts/install.sh`, complete native account or permission prompts, connect the intended device and verify the installed revision before pairing.
 
+## Iroh and remote installation checks
+
+Run `scripts/iroh/build_iroh_direct.sh Vendor/IrohDirect` to refresh an existing
+package. Run `scripts/iroh/test_relay_policy.sh` with Rust for the host-only
+private relay fixtures. The migration fixture drops direct packets in a
+temporary dependency after a real direct exchange and verifies the selected
+relay cannot carry queued streams or datagrams in either direction.
+`swift test --filter 'CodeReverseFlowTests|OrbitConnectionTests|testDirectDeadline'`
+covers lost control replies, late enrollment, pin changes and native timeouts.
+
 ## Reproducible local checks
 
 Run `scripts/bootstrap.sh` first. It generates `Vendor/OrbitNet.xcframework` from this checkout (Mac arm64/x86_64, iOS arm64, Simulator arm64/x86_64). The XCFramework is ignored by Git. CGo compilation flags distinguish each Apple platform in Go's build cache.

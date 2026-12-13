@@ -151,6 +151,13 @@ Phone snapshots persist separately from the original pairing and sync on activat
 and every ten seconds while active. Offline phones retain their last authenticated
 snapshot until reachable again; updated routes replace retired routes after sync.
 No new trust window or public identity lookup substitutes for authentication.
+Automatic mode remembers the last authenticated candidate only while it remains
+advertised. Network changes and route failures clear the preference. One TCP
+probe precedes the remote routes, with remaining TCP candidates retained for
+fallback. Simultaneous Iroh requests share discovery failure backoff and always
+open independent streams. Native handshake and first-stream waits support
+cancellation through UniFFI.
+
 Phone forwarding renews readiness after snapshot changes, expired leases or loss
 of the pinned route. Each Apple service uses a fresh stream on the route
 authenticated for that window, including iroh.
@@ -313,6 +320,13 @@ Mac rebuilds, source editing, catalog reads and compilation-only jobs remain
 available. This preflight does not prove Apple-service availability or confirmed
 installation, and network changes after acceptance still use existing recovery.
 
+Updated phones request a long poll of up to twelve seconds. A new demand wakes
+the poll immediately. Transient transport loss advances the sequence and retries
+with a one-to-eight-second backoff. The phone stops after 55 seconds without
+confirmation. The Mac enforces a 60-second lease and requests a fresh enrollment
+near idle expiry. Fresh signed flow proof renews the 15-minute hard deadline.
+Poll tokens alone cannot renew it. Each stream keeps its own byte and time limits.
+
 The installation check in More reports authorization and Lockdown socket
 reachability separately from the Mac connection. A missing listener leaves
 the compiled artifact waiting for an independent Xcode connection.
@@ -333,6 +347,12 @@ The Apple system VPN prompt and the Developer Mode pairing PIN require the
 user. The PIN stays in the setup alert. The Remote Pairing key stays in
 ThisDeviceOnly storage on iPhone. The Mac's Apple sign-in and app signing stay
 in Xcode.
+
+Once paired, the phone tries to reconnect its existing enabled tunnel before
+selecting a Mac route. A missing or disabled tunnel requires the manual
+installation check. The check identifies which Apple path responded.
+A lost tunnel ends that readiness window. The phone does not switch a paired
+window to legacy forwarding.
 
 In this mode the iPhone resolves its own Remote Pairing advertisement and
 authenticates the actual device through Apple's RSD connection. The UDID must
