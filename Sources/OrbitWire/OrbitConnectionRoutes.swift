@@ -20,7 +20,7 @@ public struct OrbitConnectionRoutes: Codable, Equatable, Sendable {
             switch $0 { case .dumbpipe, .relay, .tailscale: return true; case .tcp: return false }
         }
     }
-    public struct Candidate: Sendable {
+    public struct Candidate: Sendable, Equatable {
         public let code: OrbitPairingCode
         public let address: OrbitPeerAddress
     }

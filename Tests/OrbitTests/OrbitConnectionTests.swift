@@ -1,7 +1,7 @@
 import XCTest
 import OrbitCore
 import OrbitWire
-import OrbitTransport
+@testable import OrbitTransport
 @testable import OrbitHost
 
 final class OrbitConnectionTests: XCTestCase {
@@ -11,6 +11,18 @@ final class OrbitConnectionTests: XCTestCase {
         let response = await host.handle(data, peer: peer)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
     }
+    func testPreferredRouteIsBoundToAdvertisedPinAndStaleLANProbesAreDeferred() throws {
+        let lan = OrbitPairingCode(deviceID: try identity(1), addresses: [
+            .tcp(host: "192.168.0.2", port: 49210), .tcp(host: "192.168.0.3", port: 49210)])
+        let direct = OrbitPairingCode(deviceID: try identity(2), addresses: [.dumbpipe(endpoint: String(repeating: "02", count: 32))])
+        let routes = OrbitConnectionRoutes.candidates([lan, direct], automatic: true)
+        XCTAssertEqual(OrbitRoutePreference.order(routes, preferred: nil), [routes[0], routes[2], routes[1]])
+        XCTAssertEqual(OrbitRoutePreference.order(routes, preferred: routes[2]), [routes[2], routes[0], routes[1]])
+        let changed = OrbitPairingCode(deviceID: try identity(3), addresses: lan.addresses)
+        let stale = OrbitConnectionRoutes.candidates([changed], automatic: true)[1]
+        XCTAssertEqual(OrbitRoutePreference.order(routes, preferred: stale), [routes[0], routes[2], routes[1]])
+    }
+
     func testLiveConfigurationStartsBeforeSavingAndFailureKeepsWorkingSettings() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

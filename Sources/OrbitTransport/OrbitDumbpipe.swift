@@ -11,10 +11,13 @@ public actor OrbitDumbpipe {
     private var endpoint: Endpoint?
     private var lastDirectAddress: [DeviceID: String] = [:]
     private var dialBackoff: [DeviceID: ContinuousClock.Instant] = [:]
+    private var waiting: [DeviceID: [CheckedContinuation<Void, Never>]] = [:]
+    private var generation = 0
     private var binding: Task<Endpoint, Error>?
     public init() {}
     public func start(secretURL: URL? = nil) async throws -> DeviceID {
         if let endpoint { return try DeviceID(bytes: endpoint.id().toBytes()) }
+        let started = generation
         if binding == nil {
             binding = Task {
                 let secret: Data
@@ -32,14 +35,30 @@ public actor OrbitDumbpipe {
                 return try await Endpoint.bind(options: EndpointOptions(preset: presetN0(), secretKey: secret, alpns: [Self.alpn]))
             }
         }
-        do { endpoint = try await binding!.value; binding = nil; return try DeviceID(bytes: endpoint!.id().toBytes()) }
-        catch { binding = nil; throw error }
+        guard let pending = binding else { throw CancellationError() }
+        do {
+            let bound = try await pending.value
+            guard started == generation else { throw CancellationError() }
+            endpoint = bound
+            binding = nil
+            return try DeviceID(bytes: bound.id().toBytes())
+        } catch {
+            if started == generation { binding = nil }
+            throw error
+        }
     }
-    public func stop() async throws {
-        let current = endpoint
-        endpoint = nil
+    func networkChanged() {
         lastDirectAddress.removeAll()
         dialBackoff.removeAll()
+    }
+    public func stop() async throws {
+        generation &+= 1
+        let current = endpoint
+        let pending = binding
+        endpoint = nil
+        binding = nil
+        networkChanged()
+        if let pending, let bound = try? await pending.value { try? await bound.close() }
         try await current?.close()
     }
     public func relayURL(for id: DeviceID) -> String? {
@@ -49,16 +68,29 @@ public actor OrbitDumbpipe {
     public func dial(endpoint id: String, expecting expected: DeviceID, relay: String? = nil) async throws -> any BEPByteStream {
         _ = try await start()
         guard let endpoint else { throw CancellationError() }
+        // Coalesce discovery failures. A successful call still owns its own
+        // stream, and followers use the freshly verified direct address.
+        while waiting[expected] != nil {
+            await withCheckedContinuation { waiting[expected]?.append($0) }
+            try Task.checkCancellation()
+        }
+        guard self.endpoint === endpoint else { throw CancellationError() }
         let clock = ContinuousClock()
         if let retry = dialBackoff[expected], clock.now < retry { throw IrohDirectConnection.Unavailable() }
+        waiting[expected] = []
+        defer { waiting.removeValue(forKey: expected)?.forEach { $0.resume() } }
         do {
             let stream = try await Self.dial(from: endpoint, to: id, expecting: expected, relay: relay,
                                              directAddress: lastDirectAddress[expected])
+            guard self.endpoint === endpoint, !Task.isCancelled else { stream.close(); throw CancellationError() }
             lastDirectAddress[expected] = stream.directAddress
             dialBackoff.removeValue(forKey: expected)
             return stream
         } catch {
-            if !Task.isCancelled { dialBackoff[expected] = clock.now + .seconds(10) }
+            if self.endpoint === endpoint, !Task.isCancelled {
+                lastDirectAddress[expected] = nil
+                dialBackoff[expected] = clock.now + .seconds(10)
+            }
             throw error
         }
     }
