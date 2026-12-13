@@ -7,6 +7,7 @@ import OrbitTransport
 final class OrbitPhoneConnection: @unchecked Sendable {
     static let shared = OrbitPhoneConnection()
     private let routeSync = OrbitRouteSync()
+    private let preference = OrbitRoutePreference()
     private let forwarding = OrbitPhoneForwarding()
     static var root: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Orbit", isDirectory: true) }
     let transport = OrbitGoTransport(configuration: .init(stateDirectory: root.appendingPathComponent("Identity"), requestLocalNetworkAccess: true))
@@ -14,7 +15,10 @@ final class OrbitPhoneConnection: @unchecked Sendable {
         get { UserDefaults.standard.string(forKey: "Orbit.pairing") ?? "" }
         set {
             OrbitDiagnostics.shared.record("connection", "pairing_changed")
-            if newValue != pairingCode { UserDefaults.standard.removeObject(forKey: "Orbit.connectionRoutes") }
+            if newValue != pairingCode {
+                preference.reset()
+                UserDefaults.standard.removeObject(forKey: "Orbit.connectionRoutes")
+            }
             UserDefaults.standard.set(newValue, forKey: "Orbit.pairing")
         }
     }
@@ -31,6 +35,17 @@ final class OrbitPhoneConnection: @unchecked Sendable {
             let paired = pairingCode
             let generation = peerID
             do {
+                #if ORBIT_LOCAL_TUNNEL
+                let modern = try await CodeModernAppleInstall.shared.hasPairing()
+                if modern, try await !OrbitLocalTunnel.connected() {
+                    // A VPN switch can remove the Mac route. Never silently fall
+                    // back to the legacy Apple sockets for a paired installation.
+                    try await OrbitLocalTunnel.connect(existingOnly: true)
+                    preference.reset()
+                }
+                #else
+                let modern = false
+                #endif
                 let (code, route) = try await reachableRoute()
                 let automatic = self.automatic
                 let account = snapshot?.accountPeerID ?? localID
@@ -40,12 +55,6 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                 else if case .tailscale = route { provider = .tailscale }
                 else { provider = .local }
                 let local = provider == .dumbpipe ? try await OrbitDumbpipe.shared.start() : try transport.identity()
-                #if ORBIT_LOCAL_TUNNEL
-                let pairedForInstall = (try? await CodeModernAppleInstall.shared.hasPairing()) == true
-                let modern = pairedForInstall ? (try await OrbitLocalTunnel.connected()) : false
-                #else
-                let modern = false
-                #endif
                 let runtime = CodePhoneReverseRuntime(client: client,
                     identity: try installationIdentity(),
                     accountPeerID: account.isEmpty ? local.description : account, macPeerID: generation,
@@ -56,6 +65,10 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                     }, available: { [self] in
                         try Task.checkCancellation()
                         guard paired == pairingCode, snapshot == savedRoutes, await isAllowed() else { throw CancellationError() }
+                        #if ORBIT_LOCAL_TUNNEL
+                        guard try await CodeModernAppleInstall.shared.hasPairing() == modern else { throw CancellationError() }
+                        if modern, try await !OrbitLocalTunnel.connected() { throw CancellationError() }
+                        #endif
                     }, prepareEndpoint: { [self] in
                         #if ORBIT_LOCAL_TUNNEL
                         if modern {
@@ -96,17 +109,20 @@ final class OrbitPhoneConnection: @unchecked Sendable {
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
-    func checkInstallConnection() async throws {
-        let binding = try await installBinding()
+    func checkInstallConnection() async throws -> String {
         #if ORBIT_LOCAL_TUNNEL
         if try await CodeModernAppleInstall.shared.hasPairing() {
             try await OrbitLocalTunnel.connect()
+            preference.reset()
+            let binding = try await installBinding()
             let port = await OrbitLocalTunnel.remotePairingPort()
             try await CodeModernAppleInstall.shared.check(expectedDevice: binding.deviceID, port: port)
-            return
+            return "Apple Remote Pairing is ready. Keep Orbit open until installation finishes."
         }
         #endif
+        _ = try await installBinding()
         _ = try await OrbitLocalAppleRoute.verified()
+        return "The Wi-Fi installation service is ready. Keep Orbit open until installation finishes."
     }
 
     func installBinding() async throws -> CodeEndpointBinding {
@@ -187,7 +203,8 @@ final class OrbitPhoneConnection: @unchecked Sendable {
         codes.contains { $0.addresses.contains { if case .dumbpipe = $0 { return true }; return false } }
     }
     private var candidates: [OrbitConnectionRoutes.Candidate] {
-        OrbitConnectionRoutes.candidates(codes, automatic: automatic)
+        let routes = OrbitConnectionRoutes.candidates(codes, automatic: automatic)
+        return automatic ? preference.ordered(routes) : routes
     }
     private func connectionFailure(_ last: Error) -> Error {
         guard automatic, !candidates.contains(where: { if case .tailscale = $0.address { return true }; return false }),
@@ -207,8 +224,14 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                 let stream = try await transport.dial(route, expecting: code.deviceID, irohRelay: code.irohRelay, lanProbeTimeout: automatic ? 1.5 : 20)
                 let response = try JSONSerialization.jsonObject(with: await OrbitRPC.exchange(payload, stream: stream, timeout: 5)) as? [String: Any]
                 if let error = response?["error"] as? String { throw CodeFailure(error) }
+                guard response?["result"] != nil else { throw CodeFailure("Invalid connection reply.") }
+                preference.succeeded(candidate)
                 return (code, route)
-            } catch { last = error }
+            } catch {
+                try Task.checkCancellation()
+                preference.failed(candidate)
+                last = error
+            }
         }
         throw connectionFailure(last)
     }
@@ -236,6 +259,7 @@ final class OrbitPhoneConnection: @unchecked Sendable {
         var fields = ["method": method, "request": trace]
         if let operation = params["operation"] as? String { fields["operation"] = operation }
         if let id = params["id"] as? String { fields["actionID"] = id }
+        let polling = method == "code" && params["operation"] as? String == "endpointPoll"
         let logging = method != "diagnostics_upload"
         if logging { OrbitDiagnostics.shared.record("rpc", "started", fields) }
         do {
@@ -253,14 +277,22 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                     try await prepare(route)
                     stream = try await transport.dial(route, expecting: code.deviceID, irohRelay: code.irohRelay, lanProbeTimeout: automatic ? 1.5 : 20)
                 } catch {
+                    try Task.checkCancellation()
+                    preference.failed(candidate)
+                    if polling, let transportError = error as? OrbitTransportError,
+                       case .identityMismatch = transportError { throw error }
                     last = error
                     if logging { OrbitDiagnostics.shared.error("rpc", "dial_failed", error, fields) }
                     continue
                 }
                 let data: Data
-                do { data = try await OrbitRPC.exchange(payload, stream: stream, timeout: ["targets", "mac_update_status", "xcode_update_status"].contains(method) ? 30 : 180) }
+                let timeout: TimeInterval = polling ? 20 : (["targets", "mac_update_status", "xcode_update_status"].contains(method) ? 30 : 180)
+                do { data = try await OrbitRPC.exchange(payload, stream: stream, timeout: timeout) }
                 catch {
                     if logging { OrbitDiagnostics.shared.error("rpc", "exchange_failed", error, fields) }
+                    try Task.checkCancellation()
+                    preference.failed(candidate)
+                    if polling, !(error is CodeFailure) { throw CodePollInterrupted() }
                     // The Mac may have accepted a mutation. Never resend a build/save
                     // just because its reply was lost. Refresh reads durable job state.
                     if !Self.readOnly(method, params) { throw CodeFailure("The Mac’s reply was interrupted. Check Apps before trying again.") }
@@ -270,10 +302,12 @@ final class OrbitPhoneConnection: @unchecked Sendable {
                 guard let response = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       response["result"] != nil || response["error"] is String else { throw CodeFailure("Your Mac sent an invalid reply. Update Orbit Mac and retry.") }
                 if let message = response["error"] as? String { throw CodeFailure(message) }
+                preference.succeeded(candidate)
                 fields["milliseconds"] = String(Int(Date().timeIntervalSince(started) * 1000)); fields["bytes"] = String(data.count)
                 if logging { OrbitDiagnostics.shared.record("rpc", "completed", fields) }
                 return response["result"] ?? NSNull()
             }
+            if polling, !(last is CodeFailure), !(last is CancellationError) { throw CodePollInterrupted() }
             throw connectionFailure(last)
         } catch {
             if logging { OrbitDiagnostics.shared.error("rpc", "failed", error, fields) }

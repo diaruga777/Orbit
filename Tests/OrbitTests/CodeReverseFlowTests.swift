@@ -34,6 +34,110 @@ final class CodeReverseFlowTests: XCTestCase {
         }
         throw CodeFailure("No demand")
     }
+    func testLateFlowProofRenewsEnrollmentButPollTokenAloneCannot() async throws {
+        let clock = ReverseClock()
+        let (hub, key, binding) = fixture(clock: clock)
+        let value = try await ready(hub, key: key, binding: binding)
+        var control = CodeReverseControl()
+        control.sessionID = value.id
+        control.generation = value.generation
+        control.token = value.token
+        for instant in stride(from: 50, through: 850, by: 50) {
+            clock.now = Double(instant)
+            control.sequence += 1
+            _ = try await hub.poll(control, peer: "account")
+        }
+        clock.now = 890
+        let pending = Task { try await hub.open(readiness: value, service: .afc, port: 32100) }
+        defer { pending.cancel() }
+        let flow = try await demand(hub, ready: value, firstSequence: 100)
+        let (mac, phone) = ReverseTestStream.pair()
+        defer { mac.close(); phone.close() }
+        let serving = Task {
+            try await CodeReversePhoneFlow.serve(demand: flow, readiness: value, accountPeerID: "account", macPeerID: "mac",
+                identityKey: key.publicKey.x963Representation, sign: { try self.sign($0, key: key) }, stream: phone,
+                available: {}, openEndpoint: { _, _ in ReverseEchoSocket() })
+        }
+        defer { serving.cancel() }
+        let first = try await CodeInstallFrame.read(from: mac)
+        try await hub.accept(JSONDecoder().decode(CodeReverseStreamProof.self, from: first.payload), stream: mac, peer: "account")
+        let socket = try await pending.value
+        defer { socket.close() }
+        clock.now = 915
+        let current = try await hub.readiness(deviceID: binding.deviceID)
+        XCTAssertEqual(current, value)
+        try await socket.write(Data([42]))
+        let echoed = try await socket.read(maximum: 1)
+        XCTAssertEqual(echoed, Data([42]))
+        control.sequence = 1000
+        for instant in stride(from: 930, through: 1780, by: 50) {
+            clock.now = Double(instant)
+            control.sequence += 1
+            _ = try await hub.poll(control, peer: "account")
+        }
+        clock.now = 1791
+        do { _ = try await hub.readiness(deviceID: binding.deviceID); XCTFail("Polls extended the hard deadline") }
+        catch {}
+    }
+
+    func testInterruptedPollKeepsUploadAndReceiptStreamAlive() async throws {
+        let (hub, key, binding) = fixture()
+        let (mac, phone) = ReverseTestStream.pair()
+        defer { mac.close(); phone.close() }
+        let duringUpload = expectation(description: "Poll lost during upload")
+        let afterHandoff = expectation(description: "Poll lost after handoff")
+        let recovered = expectation(description: "Poll recovered")
+        let client = CodeClient { bytes in
+            let request = try JSONDecoder().decode(CodeRequest.self, from: bytes)
+            var response = CodeResponse()
+            switch request.operation {
+            case .endpointStatus: response.endpointBindings = [binding]
+            case .endpointReadyBegin: response.reverseChallenge = try await hub.begin(XCTUnwrap(request.reverse), peer: "account")
+            case .endpointReadyFinish: response.reverseReadiness = try await hub.finish(XCTUnwrap(request.reverse), peer: "account")
+            case .endpointPoll:
+                var control = try XCTUnwrap(request.reverse)
+                XCTAssertEqual(control.waitForDemand, true)
+                if control.sequence > 1 { control.waitForDemand = false }
+                response.reverseFlows = try await hub.poll(control, peer: "account")
+                switch control.sequence {
+                case 2: duringUpload.fulfill(); throw CodePollInterrupted()
+                case 3: afterHandoff.fulfill(); throw CodePollInterrupted()
+                case 4: recovered.fulfill()
+                default: break
+                }
+            case .endpointStop: await hub.stop(try XCTUnwrap(request.reverse), peer: "account")
+            default: throw CodeFailure("Unexpected control request")
+            }
+            return try JSONEncoder().encode(response)
+        }
+        let socket = ReverseEchoSocket()
+        let runtime = CodePhoneReverseRuntime(client: client, identity: CodeInstallEndpointIdentity(key: key),
+            accountPeerID: "account", macPeerID: "mac", generation: "g", provider: .dumbpipe, signedBuild: true,
+            dial: { phone }, available: {}, prepareEndpoint: { { _, _ in socket } })
+        _ = try await runtime.start()
+        let value = try await hub.readiness(deviceID: binding.deviceID)
+        try await Task.sleep(for: .milliseconds(100))
+        let pending = Task { try await hub.open(readiness: value, service: .signedBuild, port: 0) }
+        defer { pending.cancel() }
+        let safety = Task { try await Task.sleep(for: .seconds(8)); mac.close() }
+        defer { safety.cancel() }
+        let frame = try await CodeInstallFrame.read(from: mac)
+        try await hub.accept(JSONDecoder().decode(CodeReverseStreamProof.self, from: frame.payload), stream: mac, peer: "account")
+        let stream = try await pending.value
+        defer { stream.close() }
+        try await stream.write(Data([1]))
+        await fulfillment(of: [duringUpload], timeout: 3)
+        try await stream.write(Data([2]))
+        try await stream.halfClose()
+        await fulfillment(of: [afterHandoff, recovered], timeout: 5)
+        var receipt = Data()
+        while let bytes = try await stream.read(maximum: 20) { receipt.append(bytes) }
+        XCTAssertEqual(receipt, Data([1, 2]))
+        let active = await runtime.isActive
+        XCTAssertTrue(active)
+        await runtime.stop()
+    }
+
     func testDumbpipePhysicalKeyProofForwardsOpaqueBytesWithHalfCloseAndRejectsReplay() async throws {
         let (hub, key, binding) = fixture(); let ready = try await ready(hub, key: key, binding: binding, provider: .dumbpipe)
         XCTAssertEqual(ready.provider, .dumbpipe)

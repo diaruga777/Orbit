@@ -5,7 +5,7 @@ import OrbitCore
 
 @MainActor
 enum OrbitLocalTunnel {
-    static func connect() async throws {
+    static func connect(existingOnly: Bool = false) async throws {
         #if targetEnvironment(simulator)
         throw CodeFailure("The Apple installation connection needs an iPhone.")
         #else
@@ -17,6 +17,7 @@ enum OrbitLocalTunnel {
         if let existing = managers.first(where: { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == extensionID }) {
             manager = existing
         } else {
+            guard !existingOnly else { throw CodeFailure("Check Installation in More → Remote builds to reconnect.") }
             manager = NETunnelProviderManager()
             let configuration = NETunnelProviderProtocol()
             configuration.providerBundleIdentifier = extensionID
@@ -25,6 +26,7 @@ enum OrbitLocalTunnel {
             manager.localizedDescription = "Orbit Apple Connection"
         }
         if !manager.isEnabled {
+            guard !existingOnly else { throw CodeFailure("Enable Orbit’s Apple connection in VPN settings.") }
             manager.isEnabled = true
             try await manager.saveToPreferences()
             try await manager.loadFromPreferences()

@@ -20,6 +20,8 @@ public actor CodeReverseFlowHub {
     private var sessions: [String: Ready] = [:]
     private var flows: [String: PendingFlow] = [:]
     private var revision: UInt64 = 0
+    private var polls: [String: Task<Void, Never>] = [:]
+    private var expirations: [String: Task<Void, Never>] = [:]
     public init(lookup: @escaping Lookup, uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, record: @escaping @Sendable (CodeOvernightDiagnosticEvent) -> Void = { _ in }) { self.lookup = lookup; self.uptime = uptime; self.record = record }
     public func begin(_ control: CodeReverseControl, peer: String) async throws -> Data {
         expire()
@@ -47,17 +49,58 @@ public actor CodeReverseFlowHub {
         let value = CodeReverseReadiness(id: control.sessionID, token: UUID().uuidString + UUID().uuidString,
             bindingID: binding.id, deviceID: binding.deviceID, generation: pending.generation, provider: pending.provider, signedBuild: challenge.signedBuild)
         sessions[value.id] = Ready(value: value, peer: peer, deadline: uptime() + 60, hardDeadline: uptime() + 900)
+        scheduleExpiry(value.id)
         record(CodeOvernightDiagnosticEvent(stage: "proxy.ready", correlationID: value.id, outcome: value.provider.rawValue))
         return value
     }
     public func poll(_ control: CodeReverseControl, peer: String) async throws -> [CodeReverseFlowDemand] {
         expire()
-        guard var session = sessions[control.sessionID], session.peer == peer, session.value.token == control.token,
+        let id = control.sessionID
+        guard let session = sessions[id], session.peer == peer, session.value.token == control.token,
               session.value.generation == control.generation, control.sequence > session.sequence else { throw CodeFailure("Phone readiness expired or changed.") }
         _ = try await lookup(session.value.bindingID, peer)
-        guard let current = sessions[control.sessionID], current.value == session.value, current.sequence == session.sequence else { throw CodeFailure("Phone readiness changed.") }
-        session.sequence = control.sequence; session.deadline = min(session.hardDeadline, uptime() + 60); sessions[control.sessionID] = session
-        return flows.values.filter { $0.demand.sessionID == control.sessionID && !$0.accepting }.map(\.demand)
+        expire()
+        // lookup suspends. Preserve any streams accepted or released meanwhile.
+        guard var current = sessions[id], current.value == session.value, current.sequence == session.sequence else {
+            throw CodeFailure("Phone readiness changed.")
+        }
+        current.sequence = control.sequence
+        current.deadline = min(current.hardDeadline, uptime() + 60)
+        sessions[id] = current
+        scheduleExpiry(id)
+        wake(id)
+        if control.waitForDemand == true, demands(id).isEmpty {
+            // Refresh an idle enrollment before it can strand a new transfer.
+            if current.hardDeadline - uptime() < 90, current.active.isEmpty,
+               !flows.values.contains(where: { $0.demand.sessionID == id }) {
+                stop(id)
+                throw CodeFailure("Renew the phone connection.")
+            }
+            let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(12)) }
+            polls[id] = wait
+            await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+            try Task.checkCancellation()
+            expire()
+            guard sessions[id]?.sequence == control.sequence else { throw CodeFailure("Phone readiness changed.") }
+            polls[id] = nil
+        }
+        return demands(id)
+    }
+
+    private func demands(_ id: String) -> [CodeReverseFlowDemand] {
+        flows.values.filter { $0.demand.sessionID == id && !$0.accepting }.map(\.demand)
+    }
+
+    private func wake(_ id: String) { polls.removeValue(forKey: id)?.cancel() }
+
+    private func scheduleExpiry(_ id: String) {
+        expirations.removeValue(forKey: id)?.cancel()
+        guard let session = sessions[id] else { return }
+        let delay = max(0, session.deadline - uptime())
+        expirations[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            await self?.expire()
+        }
     }
     public func stop(_ control: CodeReverseControl, peer: String) {
         guard let session = sessions[control.sessionID], session.peer == peer, session.value.token == control.token else { return }
@@ -90,6 +133,7 @@ public actor CodeReverseFlowHub {
                 guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
                 record(CodeOvernightDiagnosticEvent(stage: "proxy.flowRequested", correlationID: id, outcome: readiness.id + ";" + service.rawValue))
                 flows[id] = PendingFlow(demand: demand, deadline: uptime() + 45, continuation: continuation)
+                wake(readiness.id)
                 Task { try? await Task.sleep(for: .seconds(45)); self.fail(id, error: CodeFailure("The phone did not open its Apple service stream.")) }
             }
         } onCancel: { Task { await self.fail(id, error: CancellationError()) } }
@@ -104,8 +148,15 @@ public actor CodeReverseFlowHub {
         sessions[proof.sessionID]?.active[proof.flowID] = stream
         do {
             let binding = try await lookup(session.value.bindingID, peer)
+            expire()
             guard flows[proof.flowID] != nil, sessions[proof.sessionID]?.value == session.value,
                   CodeInstallEndpointIdentity.verify(signature: proof.signature, challenge: pending.demand.challenge, publicKey: binding.publicKey) else { throw CodeFailure("Apple stream phone identity could not be verified.") }
+            // Only fresh proof from the enrolled phone key can renew the hard
+            // deadline. Poll tokens alone can never extend it.
+            let now = uptime()
+            sessions[proof.sessionID]?.hardDeadline = now + 900
+            sessions[proof.sessionID]?.deadline = now + 60
+            scheduleExpiry(proof.sessionID)
             let grantTimeout = Task { try? await Task.sleep(for: .seconds(5)); if !Task.isCancelled { stream.close() } }
             defer { grantTimeout.cancel() }
             let frame = try await CodeInstallFrame.read(from: stream)
@@ -119,6 +170,7 @@ public actor CodeReverseFlowHub {
             defer { endpointTimeout.cancel() }
             try await stream.write(CodeInstallFrame(.open, payload: JSONEncoder().encode(grant)).encoded())
             guard try await CodeInstallFrame.read(from: stream).kind == .accepted else { throw CodeFailure("The phone rejected the Apple service flow.") }
+            expire()
             guard let completed = flows.removeValue(forKey: proof.flowID), sessions[proof.sessionID] != nil else { throw CodeFailure("Apple stream authorization expired.") }
             sessions[proof.sessionID]?.active[proof.flowID] = stream
             record(CodeOvernightDiagnosticEvent(stage: "proxy.flowAuthenticated", correlationID: proof.flowID, outcome: proof.sessionID))
@@ -136,6 +188,8 @@ public actor CodeReverseFlowHub {
     }
     private func stop(_ id: String) {
         guard let old = sessions.removeValue(forKey: id) else { return }
+        wake(id)
+        expirations.removeValue(forKey: id)?.cancel()
         record(CodeOvernightDiagnosticEvent(stage: "proxy.stopped", correlationID: id, outcome: "closed"))
         old.active.values.forEach { $0.close() }
         for (flow, value) in flows where value.demand.sessionID == id { fail(flow, error: CodeFailure("Phone readiness ended.")) }

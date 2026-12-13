@@ -1,5 +1,11 @@
 import Foundation
 
+/// The RPC adapter emits this only for lost control connections, never for
+/// a rejected proof, a changed pairing or a malformed reply.
+public struct CodePollInterrupted: Error, Sendable {
+    public init() {}
+}
+
 /// Scene-independent, bounded phone-side readiness. Control RPCs carry demands
 /// and proofs; each Apple flow opens its own phone-initiated authenticated stream.
 public actor CodePhoneReverseRuntime {
@@ -16,6 +22,7 @@ public actor CodePhoneReverseRuntime {
     private let prepareEndpoint: @Sendable () async throws -> OpenEndpoint
     private let record: @Sendable (String, Error?) -> Void
     private var readiness: CodeReverseReadiness?
+    private var expiry: Task<Void, Never>?
     private var poller: Task<Void, Never>?
     private var tasks: [String: Task<Void, Never>] = [:]
     private var streams: [String: any CodeInstallStream] = [:]
@@ -48,12 +55,13 @@ public actor CodePhoneReverseRuntime {
         guard let value = try await client.call(request).reverseReadiness, value.id == challenge.id,
               value.bindingID == binding.id, value.deviceID == binding.deviceID, value.generation == generation,
               value.provider == provider, value.signedBuild == signedBuild, !stopped else { throw CodeFailure("Phone readiness was not confirmed.") }
-        readiness = value; record("ready", nil)
+        readiness = value; armExpiry(); record("ready", nil)
         poller = Task { await self.poll(value, open: open) }
         return true
     }
     public func stop() {
         guard !stopped else { return }; stopped = true
+        expiry?.cancel(); expiry = nil
         poller?.cancel(); poller = nil
         tasks.values.forEach { $0.cancel() }; streams.values.forEach { $0.close() }
         tasks.removeAll(); streams.removeAll()
@@ -65,20 +73,49 @@ public actor CodePhoneReverseRuntime {
         }
         readiness = nil; record("stopped", nil)
     }
+    private func armExpiry() {
+        expiry?.cancel()
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(55)) } catch { return }
+            await self?.expireIfNeeded()
+        }
+    }
+
+    private func expireIfNeeded() {
+        if !Task.isCancelled { stop() }
+    }
+
     private func poll(_ value: CodeReverseReadiness, open: @escaping OpenEndpoint) async {
         var sequence: UInt64 = 0
+        var retrySeconds = 1
         do {
             while !Task.isCancelled && !stopped {
                 try await available(); sequence += 1
                 var control = CodeReverseControl(); control.sessionID = value.id; control.token = value.token
                 control.generation = value.generation; control.sequence = sequence
                 var request = CodeRequest(.endpointPoll); request.reverse = control
-                let demands = try await client.call(request).reverseFlows ?? []
+                request.reverse?.waitForDemand = true
+                let demands: [CodeReverseFlowDemand]
+                do {
+                    guard let flows = try await client.call(request).reverseFlows else { throw CodeFailure("Missing phone readiness reply.") }
+                    demands = flows
+                } catch is CodePollInterrupted {
+                    // The lost request might have advanced the Mac's sequence.
+                    // Keep independent streams alive within the original lease.
+                    try await Task.sleep(for: .seconds(retrySeconds))
+                    retrySeconds = min(8, retrySeconds * 2)
+                    continue
+                }
+                try await available()
+                guard !stopped else { return }
+                retrySeconds = 1
+                armExpiry()
                 guard demands.count <= 8 else { throw CodeFailure("Too many Apple service requests.") }
                 for demand in demands where tasks[demand.id] == nil && tasks.count < 4 && !stopped {
                     tasks[demand.id] = Task { await self.serve(demand, readiness: value, open: open) }
                 }
-                try await Task.sleep(for: .milliseconds(500))
+                // Older Macs return immediately. Avoid a tight loop there too.
+                try await Task.sleep(for: demands.isEmpty ? .seconds(2) : .milliseconds(500))
             }
         } catch { record(error is CancellationError ? "cancelled" : "unavailable", error); stop() }
     }

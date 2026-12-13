@@ -20,6 +20,7 @@ public struct CodeReverseControl: Codable, Sendable {
     public var signature = Data()
     public var signedBuild: Bool?
     public var sequence: UInt64 = 0
+    public var waitForDemand: Bool?
     public var provider: CodeInstallProvider = .local
     public init() {}
 }

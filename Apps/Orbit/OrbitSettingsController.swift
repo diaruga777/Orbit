@@ -128,8 +128,7 @@ import OrbitWire
     private func checkInstallation() async {
         let message: String
         do {
-            try await connection.checkInstallConnection()
-            message = "This iPhone’s Apple install service answered. Keep Orbit open until installation is verified."
+            message = try await connection.checkInstallConnection()
         } catch { message = error.localizedDescription }
         guard viewIfLoaded?.window != nil else { return }
         let result = UIAlertController(title: "Installation Check", message: message, preferredStyle: .alert)
