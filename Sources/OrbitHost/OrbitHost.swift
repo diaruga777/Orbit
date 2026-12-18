@@ -387,6 +387,7 @@ public actor OrbitHost {
                 targets[index].project.minimumProfileHours = hours + 12
             }
             targets[index].intervalHours = hours; targets[index].enabled = p["enabled"] as? Bool ?? true
+            if targets[index].enabled { targets[index].unavailableJobID = nil }
             try saveTargets(); return try object(targets[index])
         case "build":
             let index = try index(p)
@@ -394,6 +395,11 @@ public actor OrbitHost {
         case "job": return try await job(required(p, "id"))
         case "cancel":
             let id = try required(p, "id")
+            if targets.contains(where: { $0.unavailableJobID == id }) { throw CodeFailure(Self.missingJobMessage) }
+            if try await reconcileMissingRetainedJob(id) {
+                try saveTargets()
+                throw CodeFailure(Self.missingJobMessage)
+            }
             if targets.contains(where: { ($0.jobID == id || $0.lastJobID == id) && $0.jobKind == "mac" }) {
                 return try await macTargets.job(id, cancel: true)
             }
@@ -750,6 +756,7 @@ public actor OrbitHost {
         else { throw CodeFailure("The Mac did not accept the build.") }
         guard let current = targets.firstIndex(where: { $0.id == id }) else { throw CodeFailure("Target was removed.") }
         targets[current].pendingRequest = nil; targets[current].jobID = jobID; targets[current].lastJobID = jobID
+        targets[current].unavailableJobID = nil
         targets[current].jobKind = request.operation == .overnightSubmit ? "retained" : "build"
         targets[current].failure = nil; targets[current].xcodeCompatibility = nil; try saveTargets()
         diagnostics.record("build", "accepted", ["target": id, "job": jobID])
@@ -762,6 +769,21 @@ public actor OrbitHost {
         }
         return value
     }
+    private static let missingJobMessage = "Build history is no longer available. Check the app on your phone before building again."
+
+    /// A pruned journal cannot prove whether installation happened. Keep its ID
+    /// for diagnostics and pause automatic retries until the user chooses to build.
+    private func reconcileMissingRetainedJob(_ jobID: String) async throws -> Bool {
+        guard targets.contains(where: { $0.jobID == jobID && $0.jobKind == "retained" }),
+              try await service.retainedCatalogJob(jobID) == nil,
+              let index = targets.firstIndex(where: { $0.jobID == jobID && $0.jobKind == "retained" }) else { return false }
+        targets[index].unavailableJobID = jobID
+        targets[index].jobID = nil
+        if targets[index].lastJobID == jobID { targets[index].lastJobID = nil }
+        targets[index].failure = Self.missingJobMessage
+        diagnostics.record("build", "history_unavailable", ["job": jobID, "target": targets[index].id])
+        return true
+    }
     public func tick(at date: Date = Date()) async {
         let active = await macUpdate.isActive()
         if startingMacUpdate || active || xcodeUpdate?.phase.isWorking == true { return }
@@ -770,7 +792,9 @@ public actor OrbitHost {
             guard !removingTargets.contains(id), let i = targets.firstIndex(where: { $0.id == id }) else { continue }
             if let jobID = targets[i].jobID {
                 do {
-                    let retained = targets[i].jobKind == "retained"
+                    if try await reconcileMissingRetainedJob(jobID) { continue }
+                    guard let current = targets.first(where: { $0.id == id && $0.jobID == jobID }) else { continue }
+                    let retained = current.jobKind == "retained"
                     let value = try await job(jobID) as? [String: Any] ?? [:]
                     let state = value["state"] as? String ?? ""
                     if jobStates[jobID] != state {

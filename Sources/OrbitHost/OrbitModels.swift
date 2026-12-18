@@ -27,6 +27,8 @@ public struct OrbitTarget: Codable, Identifiable, Sendable {
     public var lastSuccess: Date?
     public var pendingRequest: CodeRequest?
     public var jobKind: String?
+    /// Missing history leaves installation unconfirmed until the user chooses to build again.
+    public var unavailableJobID: String?
     public var lastJobID: String?
     public var jobID: String?
     public var failure: String?
@@ -36,7 +38,7 @@ public struct OrbitTarget: Codable, Identifiable, Sendable {
         self.intervalHours = intervalHours; self.enabled = enabled
     }
     public func isDue(at date: Date) -> Bool {
-        enabled && jobID == nil && (lastSuccess.map { date.timeIntervalSince($0) >= Double(intervalHours) * 3600 } ?? true)
+        enabled && jobID == nil && unavailableJobID == nil && (lastSuccess.map { date.timeIntervalSince($0) >= Double(intervalHours) * 3600 } ?? true)
             && (lastAttempt.map { date.timeIntervalSince($0) >= 1800 } ?? true)
     }
 }

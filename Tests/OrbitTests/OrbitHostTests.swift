@@ -192,6 +192,42 @@ final class OrbitHostTests: XCTestCase {
         XCTAssertTrue(try JSONDecoder().decode([OrbitTarget].self, from: Data(contentsOf: catalog)).isEmpty)
     }
 
+    func testMissingRetainedHistoryStopsCheckingAndPausesAutomaticBuilds() async throws {
+        let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let project = CodeProject(path: "/unused/App.xcodeproj", scheme: "App")
+        var target = OrbitTarget(name: "App", project: project, deviceID: "phone", enabled: true)
+        let missing = UUID().uuidString
+        target.jobID = missing; target.lastJobID = missing; target.jobKind = "retained"
+        let catalog = root.appendingPathComponent("targets.json")
+        try JSONEncoder().encode([target]).write(to: catalog)
+        let host = try OrbitHost(root: root)
+        await host.tick()
+        await host.tick()
+        let saved = try XCTUnwrap(JSONDecoder().decode([OrbitTarget].self, from: Data(contentsOf: catalog)).first)
+        XCTAssertNil(saved.jobID); XCTAssertNil(saved.lastJobID)
+        XCTAssertEqual(saved.unavailableJobID, missing)
+        XCTAssertTrue(saved.failure?.contains("Check the app") == true)
+        XCTAssertFalse(saved.isDue(at: Date()))
+        XCTAssertTrue(saved.enabled)
+    }
+
+    func testStoppingMissingRetainedHistoryReturnsRecoveryMessage() async throws {
+        let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var target = OrbitTarget(name: "App", project: CodeProject(path: "/unused/App.xcodeproj", scheme: "App"), deviceID: "phone")
+        let missing = UUID().uuidString
+        target.jobID = missing; target.jobKind = "retained"
+        let catalog = root.appendingPathComponent("targets.json")
+        try JSONEncoder().encode([target]).write(to: catalog)
+        let host = try OrbitHost(root: root)
+        let response = await host.handle(try JSONSerialization.data(withJSONObject: ["method": "cancel", "params": ["id": missing]]))
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        XCTAssertTrue((reply["error"] as? String)?.contains("Check the app") == true)
+        let saved = try XCTUnwrap(JSONDecoder().decode([OrbitTarget].self, from: Data(contentsOf: catalog)).first)
+        XCTAssertNil(saved.jobID); XCTAssertEqual(saved.unavailableJobID, missing)
+    }
+
     func testMacRegistrationRequiresTrustBeforeReadingSource() async throws {
         let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
         let host = try OrbitHost(root: root)

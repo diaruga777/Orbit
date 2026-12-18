@@ -791,3 +791,8 @@ artifact pending and allow already-authorized remote forwarding. A failure
 after handoff requires readback before a retry. A catalog build request that
 returns an older failed job with a retained artifact queues that job for
 installation again, preserving its ID and exact signed revision.
+
+When a catalog references a retained build that has been pruned from the Mac
+journal, the host clears the active reference and records the missing ID.
+Installation remains unconfirmed. Automatic builds for that target pause until
+the user builds again or enables its schedule again.

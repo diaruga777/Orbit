@@ -1370,3 +1370,7 @@ that symbol is unavailable. The journal persistence and retained-install
 backfill tests cover older, equal and newer installation dates. After packaging,
 launch the signed Mac app with an existing journal and check its local
 connection status. Physical phone pairing remains a separate acceptance check.
+
+Catalog recovery tests cover missing retained jobs during polling and Stop.
+They verify that the active reference clears, the recovery message survives
+restart and scheduled builds do not repeat an unconfirmed installation.
