@@ -1361,3 +1361,12 @@ bundle/version/build. Exercise interruption during delivery and after handoff.
 Verify exact revision recovery and repeat after a reboot that changes the
 Apple listener port. Simulator outputs and Apple protocol fixtures establish
 neither signing eligibility nor physical acceptance.
+
+## Installed-app journal startup recovery
+
+The installation journal compares date intervals when backfilling retained jobs.
+This avoids calling a weak-linked Foundation date comparison on systems where
+that symbol is unavailable. The journal persistence and retained-install
+backfill tests cover older, equal and newer installation dates. After packaging,
+launch the signed Mac app with an existing journal and check its local
+connection status. Physical phone pairing remains a separate acceptance check.

@@ -45,7 +45,7 @@ public final class CodeInstalledAppStore: @unchecked Sendable {
         Self.lock.lock(); defer { Self.lock.unlock() }
         var apps = try read()
         if let index = apps.firstIndex(where: { $0.deviceID == app.deviceID && $0.bundleID == app.bundleID }) {
-            guard apps[index].installedAt <= app.installedAt, apps[index] != app else { return }
+            guard apps[index].installedAt.timeIntervalSinceReferenceDate <= app.installedAt.timeIntervalSinceReferenceDate, apps[index] != app else { return }
             apps[index] = app
         } else { apps.append(app) }
         try JSONEncoder().encode(apps).write(to: file, options: .atomic)
