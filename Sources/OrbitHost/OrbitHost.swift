@@ -690,6 +690,17 @@ public actor OrbitHost {
             }
             return value
         }
+        // Older phones retry every RPC error as a disconnect. Return a
+        // terminal status only for a known, missing retained job.
+        let unavailable = targets.first { $0.unavailableJobID == id }
+        let knownMissing = target?.jobKind == "retained" || unavailable != nil
+        let historical = target == nil && unavailable == nil
+            ? await service.hasRetainedJobEvent(id) : false
+        if knownMissing || historical {
+            var result = CodeJob(id: id, title: target?.name ?? unavailable?.name ?? "Build", state: .failed)
+            result.failureMessage = Self.missingJobMessage
+            return try object(result)
+        }
         var poll = CodeRequest(.job); poll.jobID = id
         return try object(await decoded(poll).job)
     }

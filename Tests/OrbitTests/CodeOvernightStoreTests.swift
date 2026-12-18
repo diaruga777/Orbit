@@ -6,6 +6,21 @@ final class CodeOvernightStoreTests: XCTestCase {
     private func job() -> CodeOvernightJob {
         CodeOvernightJob(requestID: "request", invocationID: "wake", target: CodeOvernightTarget(peerID: "mac", deviceID: "phone", project: CodeProject(path: "/private/source/App.xcodeproj", scheme: "App"), branch: "main", generation: "generation"))
     }
+    func testFullHistoryKeepsNewlyInterruptedBuildAfterRestart() throws {
+        let directory = root(); defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try CodeOvernightStore(root: directory)
+        for _ in 0..<200 {
+            var old = job(); old.state = .failed; old.acceptedAt = Date().addingTimeInterval(-600)
+            try store.save(old)
+        }
+        var current = job(); current.state = .building
+        try store.save(current)
+        current.state = .failed; current.revision += 1
+        try store.save(current)
+        let restored = try CodeOvernightStore(root: directory)
+        XCTAssertEqual(restored.jobs().count, 200)
+        XCTAssertEqual(restored.jobs().first { $0.id == current.id }?.state, .failed)
+    }
     func testRestartMarksOnlyUnfinishedInvocationsUnknown() throws {
         let directory = root(); defer { try? FileManager.default.removeItem(at: directory) }
         let store = try CodeOvernightStore(root: directory)

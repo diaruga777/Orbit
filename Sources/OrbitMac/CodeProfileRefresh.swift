@@ -13,7 +13,7 @@ struct CodeProfileRefresh {
         return [home.appendingPathComponent("Library/Developer/Xcode/UserData/Provisioning Profiles"), home.appendingPathComponent("Library/MobileDevice/Provisioning Profiles")]
     }
     static func matches(_ profile: [String: Any], bundle: String, team: String, device: String, minimumHours: Int, at date: Date) -> Bool {
-        guard let expiry = profile["ExpirationDate"] as? Date, expiry <= date.addingTimeInterval(Double(minimumHours) * 3600),
+        guard let expiry = profile["ExpirationDate"] as? Date, expiry.timeIntervalSince(date) <= Double(minimumHours) * 3600,
               (profile["TeamIdentifier"] as? [String])?.contains(team) == true,
               (profile["ProvisionedDevices"] as? [String])?.contains(device) == true,
               let entitlements = profile["Entitlements"] as? [String: Any], entitlements["get-task-allow"] as? Bool == true,

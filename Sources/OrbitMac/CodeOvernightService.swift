@@ -116,6 +116,7 @@ public actor CodeOvernightService {
         _ = try await installGate.acknowledge(id, token: token)
         return job.monitoring()
     }
+    func hasJobEvent(_ id: String) -> Bool { store.hasJobEvent(id) }
     func catalogJob(id: String?, request: CodeRequest?) -> CodeOvernightJob? {
         let jobs = store.jobs()
         if let id, let job = jobs.first(where: { $0.id == id }) { return job }

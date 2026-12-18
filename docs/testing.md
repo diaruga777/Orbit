@@ -1374,3 +1374,10 @@ connection status. Physical phone pairing remains a separate acceptance check.
 Catalog recovery tests cover missing retained jobs during polling and Stop.
 They verify that the active reference clears, the recovery message survives
 restart and scheduled builds do not repeat an unconfirmed installation.
+
+Profile rotation tests include the exact lifetime threshold and one second
+beyond it. On Macs with missing weak-linked Foundation comparison operators,
+check the packaged executable with `nm -um "$binary" | xcrun swift-demangle`
+for imports of `Date.<=` and `Date.>=`. The full-history regression fills 200
+slots before an interrupted build finishes. Host tests decode the terminal
+status on the phone path with both a catalog reference and only a job event.

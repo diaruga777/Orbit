@@ -131,10 +131,10 @@ final class OrbitWidgetExecution: @unchecked Sendable {
                   try JSONEncoder().encode(result.storage).count <= 64 * 1024 else { throw OrbitWidgetError("The widget returned too much data.") }
             var previous = Date.distantPast
             for entry in result.entries {
-                guard entry.date >= previous, entry.date >= now.addingTimeInterval(-60), entry.date <= now.addingTimeInterval(2 * 86400) else { throw OrbitWidgetError("Widget timeline entries need increasing dates within the next two days.") }
+                guard entry.date.timeIntervalSince(previous) >= 0, (-60...172800).contains(entry.date.timeIntervalSince(now)) else { throw OrbitWidgetError("Widget timeline entries need increasing dates within the next two days.") }
                 var count = 0; try entry.view.validate(count: &count, interactive: applet); previous = entry.date
             }
-            guard result.entries[0].date <= now.addingTimeInterval(1) else { throw OrbitWidgetError("Start the widget timeline with the current time.") }
+            guard result.entries[0].date.timeIntervalSince(now) <= 1 else { throw OrbitWidgetError("Start the widget timeline with the current time.") }
             result.updatedAt = now
             finish(.success(result))
         } catch { stop(error) }

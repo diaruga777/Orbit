@@ -210,6 +210,26 @@ final class OrbitHostTests: XCTestCase {
         XCTAssertTrue(saved.failure?.contains("Check the app") == true)
         XCTAssertFalse(saved.isDue(at: Date()))
         XCTAssertTrue(saved.enabled)
+        let response = await host.handle(try JSONSerialization.data(withJSONObject: ["method": "job", "params": ["id": missing]]))
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        let status = try CodeJob.targetStatus(JSONSerialization.data(withJSONObject: XCTUnwrap(reply["result"])))
+        XCTAssertEqual(status.id, missing)
+        XCTAssertEqual(status.state, .failed)
+        XCTAssertEqual(status.failureMessage, saved.failure)
+    }
+
+    func testPhonePollingPrunedJobAfterAnotherBuildGetsTerminalStatus() async throws {
+        let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CodeOvernightStore(root: root.appendingPathComponent("Builds/Overnight"))
+        let id = UUID().uuidString
+        try store.event(.init(stage: "job", correlationID: id, outcome: "failed"))
+        let host = try OrbitHost(root: root)
+        let response = await host.handle(try JSONSerialization.data(withJSONObject: ["method": "job", "params": ["id": id]]))
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        let status = try CodeJob.targetStatus(JSONSerialization.data(withJSONObject: XCTUnwrap(reply["result"])))
+        XCTAssertEqual(status.id, id)
+        XCTAssertEqual(status.state, .failed)
+        XCTAssertTrue(status.failureMessage?.contains("Check the app") == true)
     }
 
     func testStoppingMissingRetainedHistoryReturnsRecoveryMessage() async throws {
@@ -265,6 +285,8 @@ final class OrbitHostTests: XCTestCase {
         XCTAssertFalse(CodeProfileRefresh.matches(profile, bundle: "com.other.app", team: "TEAM", device: "phone", minimumHours: 156, at: now))
         XCTAssertFalse(CodeProfileRefresh.matches(profile, bundle: "com.example.app", team: "OTHER", device: "phone", minimumHours: 156, at: now))
         XCTAssertFalse(CodeProfileRefresh.matches(profile, bundle: "com.example.app", team: "TEAM", device: "different-phone", minimumHours: 156, at: now))
+        XCTAssertTrue(CodeProfileRefresh.matches(profile, bundle: "com.example.app", team: "TEAM", device: "phone", minimumHours: 1, at: now))
+        XCTAssertFalse(CodeProfileRefresh.matches(profile, bundle: "com.example.app", team: "TEAM", device: "phone", minimumHours: 1, at: now.addingTimeInterval(-1)))
         var fresh = profile; fresh["ExpirationDate"] = now.addingTimeInterval(168 * 3600)
         XCTAssertFalse(CodeProfileRefresh.matches(fresh, bundle: "com.example.app", team: "TEAM", device: "phone", minimumHours: 156, at: now))
     }

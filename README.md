@@ -420,6 +420,8 @@ open the build console for the script output or missing package path.
 
 In iOS **Apps**, **Build and Install** opens live progress with the current operation, live completed/running task counts and a console. The sheet’s bar follows the Live Activity’s count of reported work. Xcode discovers additional tasks during a build, so the bar can move back when more work appears. Close the sheet to keep watching status in the app tile or Project tab. The system build Live Activity continues monitoring while iOS permits background processing; reconnect status appears if the Mac goes away. The activity starts after the Mac accepts a job. If iOS stops monitoring, check progress in Orbit; reopening does not create a second activity for that job. Self-updates finish that activity before replacing Orbit, and installation is complete only after the Mac verifies it. If the update cannot start installing, the progress screen shows the recovery message.
 
+If the Mac restarts during a build, reopen Orbit Mac and check the build status on your phone. If Orbit says the build history is gone, check whether the app installed before starting another build.
+
 On iOS, Play defaults to **Build & Install**. Enable **Launch After Install** in a
 scheme's row menu to open the app too. Each scheme keeps its own preference,
 including schemes for the same app. Install-only builds compile for a generic

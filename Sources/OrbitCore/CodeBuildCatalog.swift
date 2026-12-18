@@ -110,7 +110,7 @@ public final class CodeBuildCatalog {
     public func record(_ job: CodeJob, peer: String) {
         var rows = apps(peer: peer)
         for index in rows.indices where rows[index].jobID == job.id || rows[index].key == job.projectKey {
-            guard let date = job.builtAt, date >= (rows[index].lastBuiltAt ?? .distantPast) else { continue }
+            guard let date = job.builtAt, date.timeIntervalSince(rows[index].lastBuiltAt ?? .distantPast) >= 0 else { continue }
             rows[index].lastBuiltAt = date; rows[index].commitHash = job.commitHash
         }
         save(rows, peer: peer)

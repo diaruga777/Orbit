@@ -26,6 +26,9 @@ public final class CodeOvernightStore: @unchecked Sendable {
     }
     public func invocations() -> [CodeOvernightInvocation] { locked { snapshot.invocations } }
     public func jobs() -> [CodeOvernightJob] { locked { snapshot.jobs } }
+    public func hasJobEvent(_ id: String) -> Bool {
+        locked { snapshot.events.contains { $0.stage == "job" && $0.correlationID == id } }
+    }
     public func save(_ invocation: CodeOvernightInvocation) throws {
         try locked {
             var next = snapshot
@@ -143,7 +146,11 @@ public final class CodeOvernightStore: @unchecked Sendable {
         value.invocations = Array(value.invocations.filter { $0.endedAt == nil || $0.startedAt > cutoff }.suffix(200))
         let active = value.jobs.filter { ([.accepted, .building].contains($0.state) || $0.hasActionableArtifact || $0.needsInstallReconciliation) || $0.id == latestBuild || $0.id == latestInstall }
         let activeIDs = Set(active.map(\.id))
-        value.jobs = active + value.jobs.filter { !activeIDs.contains($0.id) && $0.acceptedAt > cutoff }.suffix(200)
+        // Active jobs were moved to the front on the previous save. Preserve
+        // recent completions by age, even when recovery just finished a job.
+        let history = value.jobs.filter { !activeIDs.contains($0.id) && $0.acceptedAt > cutoff }
+            .sorted { $0.acceptedAt < $1.acceptedAt }
+        value.jobs = active + history.suffix(200)
         value.events = Array(value.events.suffix(1000))
         try write(try JSONEncoder().encode(value), to: root.appendingPathComponent("attempts-v1.json"))
         snapshot = value

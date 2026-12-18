@@ -61,7 +61,7 @@ public actor OrbitAppletRunner {
             state = .init(digest: digest, nextAttempt: now)
             state.delivered = delivered
         }
-        if state.nextAttempt <= now {
+        if state.nextAttempt.timeIntervalSince(now) <= 0 {
             // Persist a short lease before execution, so interruption cannot spin.
             state.nextAttempt = now.addingTimeInterval(900)
             try store.savePolling(state, storage: store.storage(script.id), script: script)

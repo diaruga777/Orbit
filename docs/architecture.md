@@ -796,3 +796,10 @@ When a catalog references a retained build that has been pruned from the Mac
 journal, the host clears the active reference and records the missing ID.
 Installation remains unconfirmed. Automatic builds for that target pause until
 the user builds again or enables its schedule again.
+
+The journal keeps the 200 most recent ordinary jobs by acceptance date within
+30 days. Active jobs, actionable artifacts, unresolved installs and the latest
+build and install stay protected separately. When the catalog or a retained
+job event identifies a pruned job, status polling returns a failed job with
+the original ID and recovery instructions. This ends phone monitoring without
+claiming that the installation succeeded or retrying it.

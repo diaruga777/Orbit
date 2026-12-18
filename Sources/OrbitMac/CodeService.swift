@@ -114,6 +114,7 @@ public actor CodeService {
         await jobs.appIcon(compilationID)
     }
 
+    public func hasRetainedJobEvent(_ id: String) async -> Bool { await overnight.hasJobEvent(id) }
     public func retainedCatalogJob(_ id: String) async throws -> CodeOvernightJob? {
         try await overnight.status().first { $0.id == id }
     }

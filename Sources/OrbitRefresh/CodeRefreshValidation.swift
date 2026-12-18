@@ -5,7 +5,7 @@ import OrbitCore
 enum CodeRefreshValidation {
     static func certificate(_ value: X509Certificate, teamID: String, now: Date = Date()) throws {
         guard value.organizationalUnit == teamID else { throw CodeFailure("This certificate belongs to another Apple team. Choose a certificate for your selected team.") }
-        guard let start = value.notBefore, let end = value.notAfter, start <= now, end > now else {
+        guard let start = value.notBefore, let end = value.notAfter, start.timeIntervalSince(now) <= 0, end > now else {
             throw CodeFailure("This certificate has expired or isn’t valid yet. Import an active certificate or create one.")
         }
     }
