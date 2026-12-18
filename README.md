@@ -12,6 +12,8 @@ You need a Mac, an iPhone, and either a coding agent subscription/credits or eno
 
 > Free Apple accounts are supported. Apple limits Personal Teams to three installed development apps per device, three registered devices and ten App IDs; profiles expire after seven days. Orbit itself uses one app slot. Orbit defaults to **every six days**, leaving a day for recovery. This works for compatible apps within Apple's limits—not every app or entitlement. A new build needs an awake, logged-in Mac and a reachable, trusted phone. Once cached on iPhone, the same installed build can be renewed without the Mac through **More → Phone-only refresh**. [Apple account limits](https://developer.apple.com/help/account/basics/about-your-developer-account)
 
+**[Maintaining Orbit by hand](MAINTAINING.md)** covers both clients, build flags, tests, archives and signed Mac releases.
+
 ## Install with an agent
 
 Give your local coding agent this prompt on your Apple silicon Mac.

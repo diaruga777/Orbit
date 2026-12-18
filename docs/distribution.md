@@ -40,6 +40,10 @@ it and removes the exported copy. No control/MCP route exports pairing secrets.
 
 ## Packaging
 
+Check [the Swift build configuration](../MAINTAINING.md#build-flags) before packaging.
+The current `--release` path enables distribution signing and notarization while
+SwiftPM still compiles the Mac executable in Debug.
+
 Run bootstrap, commit the intended source, then use an exact signing identity:
 
 ```sh
