@@ -56,6 +56,66 @@ import OrbitCore
         XCTAssertEqual(activity.starts, ["reader"])
     }
 
+    func testContinuedTaskTracksFreshRepliesAndExpiresWithoutFailingInstall() async {
+        let activity = BuildActivity(), background = CodeBuildBackgroundMonitor(), task = StatusTask()
+        var active = true, reachable = true
+        var install = CodeJob(id: "reader", title: "Build & Install · Reader")
+        install.builtAt = Date()
+        install.progress = CodeJobProgress(stage: "Installing on your phone…", start: 0.8, end: 0.93, estimatedSeconds: 40)
+        let monitor = CodeBuildMonitor(client: CodeClient { _ in throw CodeFailure("No transport") },
+            defaults: defaults, peerID: { "mac" }, status: { _ in
+                guard reachable else { throw CodeFailure("Offline") }
+                return install
+            }, activity: activity, background: background, isActive: { active }, pollAutomatically: false)
+        background.attach(task, id: "check")
+        monitor.observe(install)
+        active = false
+        monitor.monitoringExpired()
+        let original = activity.state?.progress
+        for _ in 0..<90 {
+            let before = task.progress.fractionCompleted
+            await monitor.tick()
+            XCTAssertGreaterThan(task.progress.fractionCompleted, before)
+            XCTAssertFalse(task.progress.isFinished)
+            XCTAssertEqual(activity.state?.progress, original)
+        }
+        reachable = false
+        await monitor.tick()
+        monitor.observe(install)
+        XCTAssertEqual(task.progress.completedUnitCount, 90)
+        task.expirationHandler?()
+        await Task.yield()
+        XCTAssertEqual(task.results, [true])
+        XCTAssertEqual(task.title, "Check Orbit for updates")
+        XCTAssertEqual(activity.state?.phase, .running)
+        XCTAssertEqual(defaults.string(forKey: "Code.activeJob.mac"), install.id)
+        active = true
+        reachable = true
+        install.state = .succeeded
+        await monitor.tick()
+        XCTAssertEqual(activity.state?.phase, .succeeded)
+        XCTAssertEqual(activity.starts, [install.id])
+        XCTAssertEqual(task.results, [true])
+    }
+
+    func testExpirationPreservesPendingResultDuringActivityDelivery() async {
+        for success in [true, false] {
+            let background = CodeBuildBackgroundMonitor(), task = StatusTask()
+            background.attach(task, id: "check")
+            background.update(stage: "Result", polled: true, finished: success)
+            XCTAssertEqual(task.progress.isFinished, success)
+            let delivery = Task<Void, Never> { try? await Task.sleep(for: .seconds(10)) }
+            background.finish(success: success, after: delivery)
+            task.expirationHandler?()
+            await Task.yield()
+            XCTAssertEqual(task.results, [success])
+            XCTAssertEqual(task.title, "Reader")
+            delivery.cancel()
+            await delivery.value
+            XCTAssertEqual(task.results, [success])
+        }
+    }
+
     func testBackgroundMonitoringExpirationKeepsUnconfirmedInstallRunning() async {
         let activity = BuildActivity()
         var active = true
@@ -308,7 +368,7 @@ import OrbitCore
     var onFinish: ((Bool) -> Void)?
 
     func start(title: String) { isRunning = true }
-    func update(stage: String, completed: Int64, total: Int64) { self.stage = stage }
+    func update(stage: String, polled: Bool, finished: Bool) { self.stage = stage }
     func finish(success: Bool, after delivery: Task<Void, Never>?) {
         guard isRunning else { return }
         Task {
@@ -317,4 +377,17 @@ import OrbitCore
             onFinish?(success)
         }
     }
+}
+
+private final class StatusTask: CodeBuildStatusTask {
+    let progress = Progress(totalUnitCount: 1)
+    var title = "Reader"
+    var subtitle = ""
+    var expirationHandler: (@Sendable () -> Void)?
+    var results: [Bool] = []
+    func updateTitle(_ title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+    func setTaskCompleted(success: Bool) { results.append(success) }
 }

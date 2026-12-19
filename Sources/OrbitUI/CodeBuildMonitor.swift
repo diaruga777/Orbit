@@ -98,6 +98,9 @@ import OrbitCore
         publish()
     }
     public func accept(_ received: CodeJob) {
+        accept(received, polled: false)
+    }
+    private func accept(_ received: CodeJob, polled: Bool) {
         guard peer == peerID() else { return }
         // A late status reply must not resurrect a completed job.
         if job?.id == received.id, job?.state != .running, received.state == .running { return }
@@ -131,7 +134,7 @@ import OrbitCore
         case .failed: phase = .failed; stage = "Build failed"
         case .cancelled: phase = .cancelled; stage = "Build cancelled"
         }
-        let delivery = reportActivity(phase, stage: stage)
+        let delivery = reportActivity(phase, stage: stage, polled: polled)
         publish()
         if value.state != .running { complete(after: delivery) }
         else if value.installHandoff != nil { prepareForInstall(value, after: delivery) }
@@ -145,12 +148,11 @@ import OrbitCore
             accept(value)
         }
     }
-    @discardableResult private func reportActivity(_ phase: CodeBuildActivityAttributes.ContentState.Phase, stage: String) -> Task<Void, Never>? {
+    @discardableResult private func reportActivity(_ phase: CodeBuildActivityAttributes.ContentState.Phase, stage: String, polled: Bool = false) -> Task<Void, Never>? {
         guard let job else { return nil }
         let start = phase == .running && isActive() && defaults.string(forKey: activityKey) != job.id
         if start { defaults.set(job.id, forKey: activityKey) }
-        let units = activityProgress.units(for: job)
-        background.update(stage: stage, completed: units.completed, total: units.total)
+        background.update(stage: stage, polled: polled, finished: phase == .succeeded || phase == .handoff)
         let state = CodeBuildActivityAttributes.ContentState(phase: phase, stage: stage, progress: fraction)
         return activity.report(state, jobID: job.id, title: title, start: start)
     }
@@ -184,7 +186,7 @@ import OrbitCore
             await tick()
         }
     }
-    private func tick() async {
+    func tick() async {
         guard peer == peerID(), let job, job.state == .running, !polling,
               isActive() || background.isRunning || monitoringLease != .invalid || acknowledgingInstall else { return }
         polling = true
@@ -194,7 +196,7 @@ import OrbitCore
             let value = try await loadStatus(job.id)
             guard origin == peerID(), self.job?.id == job.id, value.id == job.id else { return }
             hasConfirmedStatus = true
-            accept(value)
+            accept(value, polled: true)
         } catch {
             guard origin == peerID(), self.job?.id == job.id, self.job?.state == .running else { return }
             disconnected = true
@@ -221,6 +223,7 @@ import OrbitCore
         // Persist before acknowledging so the install that replaces this app
         // cannot start another activity after relaunch.
         defaults.set(id, forKey: handoffKey)
+        background.finish(success: true, after: delivery)
         if handoff.acknowledged {
             releaseMonitoringLease(after: delivery)
             if !acknowledgingInstall { becameIdle?() }
