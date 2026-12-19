@@ -14,7 +14,7 @@ protocol CodeBuildStatusTask: AnyObject {
     var progress: Progress { get }
     var title: String { get }
     var subtitle: String { get }
-    var expirationHandler: (@Sendable () -> Void)? { get set }
+    var expirationHandler: (() -> Void)? { get set }
     func updateTitle(_ title: String, subtitle: String)
     func setTaskCompleted(success: Bool)
 }

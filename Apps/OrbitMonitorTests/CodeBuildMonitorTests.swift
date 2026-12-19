@@ -56,6 +56,13 @@ import OrbitCore
         XCTAssertEqual(activity.starts, ["reader"])
     }
 
+    private func expire(_ task: StatusTask) async {
+        let completed = expectation(description: "iOS task released on expiration")
+        task.onComplete = { completed.fulfill() }
+        task.expirationHandler?()
+        await fulfillment(of: [completed], timeout: 3)
+    }
+
     func testContinuedTaskTracksFreshRepliesAndExpiresWithoutFailingInstall() async {
         let activity = BuildActivity(), background = CodeBuildBackgroundMonitor(), task = StatusTask()
         var active = true, reachable = true
@@ -83,8 +90,7 @@ import OrbitCore
         await monitor.tick()
         monitor.observe(install)
         XCTAssertEqual(task.progress.completedUnitCount, 90)
-        task.expirationHandler?()
-        await Task.yield()
+        await expire(task)
         XCTAssertEqual(task.results, [true])
         XCTAssertEqual(task.title, "Check Orbit for updates")
         XCTAssertEqual(activity.state?.phase, .running)
@@ -106,8 +112,7 @@ import OrbitCore
             XCTAssertEqual(task.progress.isFinished, success)
             let delivery = Task<Void, Never> { try? await Task.sleep(for: .seconds(10)) }
             background.finish(success: success, after: delivery)
-            task.expirationHandler?()
-            await Task.yield()
+            await expire(task)
             XCTAssertEqual(task.results, [success])
             XCTAssertEqual(task.title, "Reader")
             delivery.cancel()
@@ -383,11 +388,12 @@ private final class StatusTask: CodeBuildStatusTask {
     let progress = Progress(totalUnitCount: 1)
     var title = "Reader"
     var subtitle = ""
-    var expirationHandler: (@Sendable () -> Void)?
+    var expirationHandler: (() -> Void)?
+    var onComplete: (() -> Void)?
     var results: [Bool] = []
     func updateTitle(_ title: String, subtitle: String) {
         self.title = title
         self.subtitle = subtitle
     }
-    func setTaskCompleted(success: Bool) { results.append(success) }
+    func setTaskCompleted(success: Bool) { results.append(success); onComplete?() }
 }

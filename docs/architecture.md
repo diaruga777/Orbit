@@ -561,9 +561,16 @@ Switching Macs removes activities for the previous connection.
 
 An install started on iPhone requests an iOS continued-processing task in the
 foreground before sending the build request. The task keeps polling after the
-short UIKit lease expires and reports observed progress to iOS. iOS may show
-its own background task status alongside Orbit’s Live Activity. Cancelling the
-system task stops that background allowance. The Mac owns the job and install
+short UIKit lease expires. iOS may show its own task alongside Orbit’s Live
+Activity. Its Progress counts successful status polls with one outstanding reply
+until success or self-update handoff. This keeps long, unchanged install stages
+from looking stalled to the scheduler. Failed polls and catalog replays add no
+units. Orbit’s own activity continues to show only observed build work.
+
+Expiration or user cancellation closes the local check with a neutral prompt
+and releases its background allowance. A pending confirmed result takes
+precedence, even if ActivityKit delivery is still in flight. Closing the local
+check never changes the saved job or publishes an install outcome. The Mac owns the job and install
 stream throughout.
 
 Only a confirmed Mac result displays success, failure or cancellation. Orbit

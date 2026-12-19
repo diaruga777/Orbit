@@ -182,6 +182,8 @@ installs you start on iPhone while iOS allows it to run in the background.
 When the Mac confirms the install, the activity shows **Installed on your phone**
 and clears from the Lock Screen after two minutes. If iOS pauses background
 updates, the Mac keeps working and Orbit checks the result when you return.
+You may also see an iOS status check. If it ends with **Check Orbit for updates**,
+the install result is still pending.
 The Apps grid and progress sheet both show the app icon filling from bottom to top as it builds,
 then show circular progress during installation. The sheet also tells you when
 you can switch apps.

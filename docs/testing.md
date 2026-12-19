@@ -1148,10 +1148,13 @@ xcodebuild test -project Orbit.xcodeproj -scheme OrbitMonitor \
 The background install regression expires the short UIKit window while
 continued processing remains available. It verifies that the monitor polls to
 confirmed success and keeps the background task open until ActivityKit delivery
-finishes.
+finishes. A separate fixture runs 90 unchanged Mac replies through the production
+continued-task monitor. It checks scheduler progress, offline and cached updates,
+expiration, foreground recovery and expiration during final result delivery.
 
 For physical acceptance, start an install from iPhone and leave Orbit during
-installation. Check that it completes in the background, that the Lock Screen
+installation for at least a minute. Check that the system status check doesn’t
+report failure when the install stage stays unchanged or monitoring expires. Check that it completes in the background, that the Lock Screen
 shows the confirmed install, and that the finished activity clears after two
 minutes. Check Dynamic Island delivery, the stale status if iOS suspends polling,
 and recovery when Orbit opens again. Repeat with an Orbit self-build to check
